@@ -1,0 +1,182 @@
+.wallRow,
+.wallActions,
+.decorPick {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  justify-content: space-between;
+}
+.wallRow {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--border);
+}
+.wallRow label {
+  font-size: 13px;
+  color: var(--muted);
+  display: grid;
+  gap: 4px;
+}
+.wallRow input {
+  width: 100px;
+  padding: 6px 9px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.wallActions,
+.decorPick {
+  margin-top: 20px;
+  flex-wrap: wrap;
+}
+.wallActions button,
+.wallRow button {
+  font-size: 14px;
+  padding-inline: 14px;
+}
+.message p {
+  white-space: pre-line;
+}
+.decorPick select {
+  flex: 1;
+}
+.assistantWrap[hidden] {
+  display: none;
+}
+.plan {
+  touch-action: none;
+}
+.apartments .scroll {
+  padding: 9px 0;
+  margin-bottom: 10px;
+}
+.aptRow {
+  padding: 13px 10px;
+  gap: 6px;
+  border-radius: 13px;
+  margin: 0 0 3px;
+}
+.aptRow strong {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  font-size: 15px;
+  line-height: 1.35;
+}
+.aptRow strong b {
+  flex: none;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: var(--muted);
+  font-weight: 640;
+}
+.aptRow.current strong b {
+  color: var(--accent);
+}
+.aptRow > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+}
+.aptRow > span:before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  background: currentColor;
+  border-radius: 50%;
+}
+.aptRow small {
+  font-size: 12px;
+  font-weight: 550;
+}
+.plans .summary {
+  max-width: 100%;
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.plans section {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+.compareTitle span {
+  flex: none;
+}
+.compareLabel button {
+  white-space: nowrap;
+}
+.assistant .message button {
+  padding-inline: 12px;
+  font-size: 15px;
+  white-space: normal;
+}
+.work:has(.notice) .viewport {
+  margin-bottom: 52px;
+}
+.work .notice {
+  max-width: 95%;
+  bottom: 88px;
+  padding: 8px 14px;
+  max-height: 52px;
+  overflow: auto;
+}
+@media (max-height: 780px) {
+  .work .notice {
+    bottom: 75px;
+  }
+  .aptRow {
+    padding: 9px;
+  }
+}
+.plan g[role='button']:focus-visible {
+  outline: none;
+}
+.plan g[role='button']:focus-visible > path:first-of-type {
+  stroke: var(--accent);
+}
+dialog .toast {
+  position: sticky;
+  bottom: 15px;
+  margin: 0 auto 15px;
+  left: auto;
+  transform: none;
+  width: fit-content;
+  max-width: 92%;
+  font-size: 15px;
+}
+@media (max-width: 1260px) {
+  header .demo {
+    max-width: 90px;
+    white-space: normal;
+  }
+}
+.plan .wallTarget:focus {
+  outline: none;
+}
+.plan .wallTarget:focus-visible > path:first-of-type {
+  stroke: var(--accent);
+}
+.progressIcon.lucide {
+  color: var(--accent);
+  width: 38px;
+  height: 38px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .progressIcon {
+    animation: spin 1.2s linear infinite;
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.empty {
+  height: calc(95dvh - var(--head));
+}
+.suggested {
+  display: block;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 520;
+}

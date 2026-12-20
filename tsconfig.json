@@ -32,6 +32,6 @@
     "src",
     "cli",
     "server",
-    "web-temp"
+    "web-temp", "apps/web"
   ]
 }
