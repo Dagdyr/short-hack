@@ -66,11 +66,6 @@ export function Plan({ apartment: a, change, roomRoles, showDecor = true, decor 
   const visibleDecor = showDecor ? [...decor.filter(d => d.kind === "rug"), ...decor.filter(d => d.kind !== "rug")]
     .map(item => ({ item, warning: geometry.warning(item) })) : [];
   const rooms: PlanProps["roomRoles"] = check ? (check.rules as any).rooms : undefined;
-  const labels = useMemo(() => {
-    const roles = new Map(rooms?.map(r => [r.room, r]));
-    if (!change) roomRoles?.forEach(r => roles.set(r.room, r));
-    return roomLabels(a, [...roles.values()], change, items);
-  }, [a, change, rooms, roomRoles, items]);
   const [drag, setDrag] = useState<{ id: Id; dx: number; dy: number; gesture: symbol } | null>(null);
   const H = bbox.h, Wd = bbox.w;
   const Y = (y: number) => H - y; // Y вверх -> вниз в SVG
@@ -108,9 +103,6 @@ export function Plan({ apartment: a, change, roomRoles, showDecor = true, decor 
           <DecorGlyph item={item} Y={Y} />
         </g>)}
       </g>}
-      {labels.map(({ room, role, x, y, fontSize }) =>
-        <text key={room} x={x} y={Y(y)} fontSize={fontSize} fontWeight={600} fill="#BBC7D8"
-          textAnchor="middle" dominantBaseline="middle" pointerEvents="none">{role}</text>)}
       {/* размеры */}
       {dims.map((d, i) => { const mx = (d.x1 + d.x2) / 2, my = (d.y1 + d.y2) / 2; const horiz = d.y1 === d.y2; const ox = horiz ? 0 : (d.x1 < cx ? -22 : 22), oy = horiz ? (d.y1 < cy ? -22 : 22) : 0;
         return <text key={i} x={mx + ox} y={Y(my + oy)} className="dim" textAnchor="middle" dominantBaseline="middle" transform={horiz ? undefined : "rotate(-90 " + (mx + ox) + " " + Y(my + oy) + ")"}>{d.len}</text>; })}

@@ -266,8 +266,6 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
         {!!s.plan.additions?.length && <div>ИИ добавил: {Object.values(s.plan.additions.reduce((g, ad) => {
           const k = ad.name + "|" + ad.reason; (g[k] ??= { ...ad, n: 0 }).n++; return g;
         }, {} as Record<string, PlanAddition & { n: number }>)).map(g => g.name + (g.n > 1 ? " ×" + g.n : "") + " — " + g.reason).join(", ")}</div>}
-        <div className="chips">{s.plan.roles.map(r =>
-          <span key={r.room} className="room-role" title={r.why}>Комната {r.room + 1} · {r.role}</span>)}</div>
       </section>}
 
     <section className="nl">
