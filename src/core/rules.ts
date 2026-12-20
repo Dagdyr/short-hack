@@ -32,6 +32,8 @@ export const SPEC: Record<FurnitureKind, Spec> = {
   desk: { back: true, front: 7 },                                      // 70 см перед столом для стула
   other: {},
 };
+/** Глубина зоны (клетки) с учётом отодвинутых стульев и прохода за ними. */
+export const TABLE_PASS = { dining: 11, desk: 9 };
 export const usesFourAngles = (k: FurnitureKind) => k !== "dining_table" && k !== "other";
 
 export function strip(r: CR, d: Dir, depth: number): CR {
@@ -372,7 +374,7 @@ export function sofaCenter(r: CR, fd: Dir): CR {
 }
 
 // ---------- Отчёт по готовому плану ----------
-export type RuleCode = DesignCode | "room_role" | "sofa_view" | "sofa_dining" | "back_wall" | ZoneCode | "not_entry_room" | "head_window" | "window_block" | "chair_at_table" | "dining_not_bedroom";
+export type RuleCode = DesignCode | "room_role" | "sofa_view" | "sofa_dining" | "back_wall" | ZoneCode | "not_entry_room" | "head_window" | "window_block" | "chair_at_table" | "dining_not_bedroom" | "table_pass";
 export interface RuleResult { item: Id; code: RuleCode; ok: boolean; text: string; zones: [number, number, number, number][] }
 export interface RuleReport { rooms?: RoomAssignment[]; results: RuleResult[]; ok: number; total: number }
 
@@ -448,6 +450,15 @@ export function evaluateRules(m: Model, apt: Apartment, items: Placement[]): Rul
       const touch = (a: CR, b: CR) => (a.x0 <= b.x1 && b.x0 <= a.x1 && a.y0 <= b.y1 && b.y0 <= a.y1);
       const ok = tableZones.some((z) => inter(z, r)) || tables.some((t) => touch(t, r));
       add(f.id, "chair_at_table", ok, ok ? N + " у стола" : N + " стоит отдельно от стола");
+    }
+    if (kind === "dining_table" || kind === "desk") {
+      // мягкое удобство: стул отодвигается и за ним можно пройти (обеденный: 70+50 см с обеих длинных сторон, письменный: 70+20 см)
+      const dining = kind === "dining_table";
+      const sides: Dir[] = dining ? (r.x1 - r.x0 >= r.y1 - r.y0 ? ["S", "N"] : ["W", "E"]) : [fd];
+      const depth = dining ? TABLE_PASS.dining : TABLE_PASS.desk;
+      const allow = (i: number) => placed[i].kind === "chair";
+      const ok = sides.every(d => zoneOk(m, r, d, depth, occ, allow));
+      add(f.id, "table_pass", ok, N + (dining ? (ok ? ": со стульями остаётся проход за спиной сидящих" : ": за обеденным столом не пройти, когда стулья отодвинуты") : (ok ? ": стул можно отодвинуть и пройти" : ": за письменным столом тесно, стул не отодвинуть с проходом")), sides.map(d => strip(r, d, depth)));
     }
     if (kind === "dining_table" && m.roomCount > 1 && bedRooms.size) { const ok = !bedRooms.has(roomOf(r)); add(f.id, "dining_not_bedroom", ok, ok ? N + " не в спальне" : N + " стоит в одной комнате с кроватью"); }
   }

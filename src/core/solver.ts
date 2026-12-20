@@ -2,8 +2,8 @@ import type { Apartment, Placement, WallSpec, Id, AddedWall, Seg, VariantResult,
 import type { WallChange } from "./api";
 import { verifyVariant } from "./verify";
 import { compatible, planRooms, validAssignment } from "./planner";
-import { buildModel, rectOf, type Model } from "./model";
-import { gap, FRONT, sofaCenter, zoneOk, SPEC, type RuleReport, staticInfo, groupsOkNow, kindOf, usesFourAngles, allowsChairs, strip, type StaticInfo, type FurnitureKind } from "./rules";
+import { buildModel, rectOf, SQ, type Model } from "./model";
+import { gap, TABLE_PASS, FRONT, sofaCenter, zoneOk, SPEC, type RuleReport, staticInfo, groupsOkNow, kindOf, usesFourAngles, allowsChairs, strip, type StaticInfo, type FurnitureKind } from "./rules";
 import { checkPlan, checkWallGeometry, checkWallRooms, computeAccess, itemAccessible, nearWindowDetail, rectStatic, wallsOf, type ItemRect } from "./validate";
 
 // ---------- случайность с seed ----------
@@ -73,6 +73,13 @@ function touchesChairZone(st: State, m: Model, c: Cand) {
 }
 function markZones(st: State, m: Model, c: Cand, protectSeat: boolean) {
   if (!c.info) return; const r = { x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h };
+  // мягкая зона для отодвинутых стульев и прохода за ними (не резерв, лишь штраф для соседей)
+  const kd = c.info.kind;
+  if (kd === "dining_table" || kd === "desk") {
+    const sides = kd === "desk" ? [FRONT[c.angle]] : (r.x1 - r.x0 >= r.y1 - r.y0 ? ["S", "N"] as const : ["W", "E"] as const);
+    for (const d of sides) { const z = strip(r, d, kd === "desk" ? TABLE_PASS.desk : TABLE_PASS.dining);
+      for (let x = Math.max(0, z.x0); x < Math.min(m.W, z.x1); x++) for (let y = Math.max(0, z.y0); y < Math.min(m.H, z.y1); y++) st.zone[x * m.H + y] = 1; }
+  }
   for (const g of c.info.groups) for (const d of g.sides) { const z = strip(r, d, g.depth);
     for (let x = Math.max(0, z.x0); x < Math.min(m.W, z.x1); x++) for (let y = Math.max(0, z.y0); y < Math.min(m.H, z.y1); y++) { const k = x * m.H + y; st.zone[k] = 1; if (protectSeat) st.reserved[k] = 1; if (allowsChairs(g.code)) st.chairZone[k] = 1; } }
 }
@@ -118,6 +125,76 @@ function quality(rules: RuleReport, geometry = 0, free = 0) {
   const penalty = Math.max(0, loss + geometry - storageBonus);
   // free ∈ [0,1] — доля комнат, занятая самым большим свободным прямоугольником. Бонус до 8 не перекрывает пожелание (100).
   return -92 * penalty / (100 + penalty) + 8 * free;
+}
+
+// ---------- Удобство передвижения: широкие проходы 90×90 и 120×120 ----------
+interface Wide { S: number; free0: Uint8Array; base: WideStat }
+interface WideStat { rooms: number; doors: number; items: number; reach: Uint8Array }
+const wideCache = new WeakMap<Model, Map<number, Wide>>();
+
+function wideStatic(m: Model, S: number): Uint8Array {
+  const { W, H, inside, v, h } = m; const ok = new Uint8Array(W * H);
+  for (let px = 0; px + S <= W; px++) for (let py = 0; py + S <= H; py++) {
+    let good = true;
+    for (let i = 0; i < S && good; i++) for (let j = 0; j < S; j++) if (!inside[(px + i) * H + py + j]) { good = false; break; }
+    if (good) for (let i = 1; i < S && good; i++) for (let j = 0; j < S; j++) if (v[(px + i) * H + py + j] === 1) { good = false; break; }
+    if (good) for (let j = 1; j < S && good; j++) for (let i = 0; i < S; i++) if (h[(py + j) * W + px + i] === 1) { good = false; break; }
+    if (good) ok[px * H + py] = 1;
+  }
+  return ok;
+}
+
+/** Достижимость квадратом S×S от входа: число комнат, проёмов и предметов (rects), куда он доходит. */
+function wideStat(m: Model, S: number, stat: Uint8Array, occ: Uint8Array | null, rects: ItemRect[]): WideStat {
+  const { W, H } = m;
+  const ps = new Int32Array((W + 1) * (H + 1));
+  if (occ) for (let x = 0; x < W; x++) for (let y = 0; y < H; y++)
+    ps[(x + 1) * (H + 1) + y + 1] = (occ[x * H + y] ? 1 : 0) + ps[x * (H + 1) + y + 1] + ps[(x + 1) * (H + 1) + y] - ps[x * (H + 1) + y];
+  const sum = (x0: number, y0: number, x1: number, y1: number) => ps[x1 * (H + 1) + y1] - ps[x0 * (H + 1) + y1] - ps[x1 * (H + 1) + y0] + ps[x0 * (H + 1) + y0];
+  const free = new Uint8Array(W * H);
+  for (let px = 0; px + S <= W; px++) for (let py = 0; py + S <= H; py++) { const p = px * H + py; if (stat[p] && (!occ || sum(px, py, px + S, py + S) === 0)) free[p] = 1; }
+  const reach = new Uint8Array(W * H); const q: number[] = [];
+  for (const s of m.starts) { const sx = Math.floor(s / H), sy = s % H;
+    for (let ox = 0; ox <= S - SQ; ox++) for (let oy = 0; oy <= S - SQ; oy++) { const x = sx - ox, y = sy - oy; if (x < 0 || y < 0) continue; const p = x * H + y; if (free[p] && !reach[p]) { reach[p] = 1; q.push(p); } } }
+  while (q.length) { const p = q.pop()!; const px = Math.floor(p / H), py = p % H;
+    for (const [nx, ny] of [[px - 1, py], [px + 1, py], [px, py - 1], [px, py + 1]]) { if (nx < 0 || ny < 0 || nx + S > W || ny + S > H) continue; const n = nx * H + ny; if (free[n] && !reach[n]) { reach[n] = 1; q.push(n); } } }
+  const rooms = new Set<number>(); const small = new Uint8Array(W * H); // позиции квадратов 60×60 внутри достижимых широких
+  for (let p = 0; p < W * H; p++) if (reach[p]) { const px = Math.floor(p / H), py = p % H;
+    rooms.add(m.roomId[(px + (S >> 1)) * H + py + (S >> 1)]);
+    for (let i = 0; i <= S - SQ; i++) for (let j = 0; j <= S - SQ; j++) small[(px + i) * H + py + j] = 1; }
+  let doors = 0;
+  for (const d of m.doors) { let okd = false;
+    for (let s = d.a; s + S <= d.b && !okd; s++) { let g = true;
+      for (let t = d.g - S; t <= d.g && g; t++) { const tx = d.vertical ? t : s, ty = d.vertical ? s : t; if (tx < 0 || ty < 0 || tx + S > W || ty + S > H || !free[tx * H + ty]) g = false; }
+      const p0 = d.vertical ? (d.g - S) * H + s : s * H + d.g - S;
+      if (g && p0 >= 0 && reach[p0]) okd = true; }
+    if (okd) doors++; }
+  let items = 0; for (const r of rects) if (itemAccessible(m, small, r)) items++;
+  return { rooms: rooms.size, doors, items, reach: small };
+}
+
+function wideBase(m: Model, S: number): Wide {
+  let c = wideCache.get(m); if (!c) { c = new Map(); wideCache.set(m, c); }
+  let w = c.get(S);
+  if (!w) { const free0 = wideStatic(m, S); w = { S, free0, base: wideStat(m, S, free0, null, []) }; c.set(S, w); }
+  return w;
+}
+
+/** Мягкий бонус удобства ∈ [-4, 6]: доля комнат, проёмов и предметов, достижимых квадратом 90×90 и 120×120, относительно пустой квартиры. */
+export function comfort(m: Model, rects: ItemRect[], occ: Uint8Array): number {
+  let total = 0;
+  for (const [S, wt] of [[9, 3.5], [12, 2.5]] as const) {
+    const w = wideBase(m, S);
+    const b = w.base;
+    const s = wideStat(m, S, w.free0, occ, rects);
+    // базовое достижение предметов: пустая квартира (все предметы считаем доступными там же, где пол достижим)
+    const bi = wideStat(m, S, w.free0, null, rects).items;
+    const denom = Math.max(1, b.rooms + b.doors + bi);
+    const got = Math.min(s.rooms, b.rooms) + Math.min(s.doors, b.doors) + Math.min(s.items, bi);
+    const lost = Math.max(0, b.doors - s.doors) + Math.max(0, b.rooms - s.rooms); // узкое место, созданное мебелью
+    total += wt * got / denom - (S === 9 ? 1.5 : 0.5) * Math.min(2, lost);
+  }
+  return total;
 }
 
 /** Самый большой свободный прямоугольник пола в каждой комнате (в клетках) относительно площади комнат. */
@@ -317,7 +394,7 @@ export function solvePlacement(apt: Apartment, walls: WallSpec[], opts: SolveOpt
     const rulesOk = chk.rules.ok;
     // порядок важности: корректность > обязательные > необязательные > пожелания > правила обустройства
     const hintLoss = assignmentLoss(m, placed, plan, explicit);
-    const score = (valid ? 0 : -1e9) - reqMissing.length * 1e6 + optionalPlaced * 1000 + wishesOk * 100 + quality(chk.rules, hintLoss, freeSpace(m, placed));
+    const score = (valid ? 0 : -1e9) - reqMissing.length * 1e6 + optionalPlaced * 1000 + wishesOk * 100 + quality(chk.rules, hintLoss, freeSpace(m, placed)) + (valid ? comfort(m, st.rects, st.occ) : 0);
     if (!best || score > best.score) { best = { items: placed, missingRequired: reqMissing, optionalPlaced, wishesOk, rulesOk, score, rules: chk.rules }; lastImprove = it; }
     if (fallback) break;
     if (!fail && valid && wishesOk === apt.wishes.length && optionalPlaced === optTotal && rulesOk === chk.rules.total && !hintLoss) break;

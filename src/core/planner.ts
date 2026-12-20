@@ -94,7 +94,9 @@ export function compatible(kind: FurnitureKind, role: Role, rooms: RoomAssignmen
     || (pref.fallback === role && !rooms.some(r => pref.roles.includes(r.role)));
 }
 
-export interface RoomPlan { hints: PlanHints; roles: RoomRole[]; summary: string }
+export interface PlanAddition { name: string; size: [number, number]; room: number; reason: string }
+export const MAX_FURNITURE = 14, MAX_ADDITIONS = 6;
+export interface RoomPlan { hints: PlanHints; roles: RoomRole[]; summary: string; additions?: PlanAddition[] }
 export interface PlanResponse extends RoomPlan { source: "codex" | "local"; fallbackReason?: string }
 
 const objectSchema = (properties: Record<string, unknown>) => ({
@@ -104,6 +106,7 @@ const room = { type: "integer" }, str = { type: "string" };
 export const PLAN_JSON_SCHEMA = objectSchema({
   rooms: { type: "array", items: objectSchema({ room, role: { type: "string", enum: ROLES }, why: str }) },
   items: { type: "array", items: objectSchema({ id: str, room }) },
+  add: { type: "array", items: objectSchema({ name: str, size: { type: "array", items: { type: "integer" } }, room, reason: str }) },
   summary_ru: str,
 });
 
@@ -113,7 +116,8 @@ export const PLAN_SYSTEM_PROMPT = `Ты дизайнер интерьера се
 Назначения комнат — ${ROLES.join(", ")}. Матрица по полю kind — ${JSON.stringify(ROOM_MATRIX)}.
 roles — допустимые назначения, fallback разрешён только при отсутствии основной комнаты, studio — только в единственной общей комнате. Для остальных видов ограничений по назначению нет. Не ставь кровати и письменные столы в кухне-столовой, обеденный стол и пианино в спальне.
 В пределах 150 см от входа оставь место для хранения. Пианино предпочитает кабинет, иначе гостиную, вне проходов и вдали от дверей. Письменный стол ставь длинной стороной вплотную к стене с окном. Оставь перед диваном 90 см, перед креслом 60 см.
-Обязательно учти пожелания: same_room — вместе, separate — в разных комнатах, near_window — у окна, поэтому нужна комната с окном. Если всё совместить нельзя, опиши компромисс. В summary_ru кратко объясни замысел по-русски, не обещай, что всё поместится. В пояснениях называй комнаты по роли, без номеров.`;
+Обязательно учти пожелания: same_room — вместе, separate — в разных комнатах, near_window — у окна, поэтому нужна комната с окном. Если всё совместить нельзя, опиши компромисс. Можно предложить в массиве add до ${MAX_ADDITIONS} недостающих предметов мебели (не декор): {name, size:[ширина, глубина], room, reason}, если они нужны по назначению комнаты для удобной жизни: стулья к обеденному столу (45×45, по числу мест), тумбочка, комод, стеллаж, обувница в прихожей (80×35), кресло для чтения и т. п. Размеры в сантиметрах, кратные 10, от 10 до 300; room — номер комнаты из входа; предмет должен быть допустим по матрице для роли комнаты; reason — коротко, зачем. Общее число предметов в квартире не больше ${MAX_FURNITURE}. После добавления должны остаться широкие удобные проходы (90 см, на главных путях 120 см) и место отодвинуть стулья. Лучше ничего не добавить, чем загромоздить; в маленьких комнатах ничего не добавляй. Если добавлять нечего, верни add: [].
+В summary_ru кратко объясни замысел по-русски, не обещай, что всё поместится. В пояснениях называй комнаты по роли, без номеров.`;
 
 // Проверка конкретной подсказки. При массовом переборе перегородок используем
 // более дешёвую fittingRooms, а здесь проверяем ещё зоны и достижимость.
@@ -169,10 +173,37 @@ export function checkPlanAnswer(apt: Apartment, answer: unknown): RoomPlan {
     assignments.set(f.id, p.room);
     seen.add(f.id);
   }
+  const additions: PlanAddition[] = [];
+  const rooms = descriptions(m);
+  for (const p of Array.isArray((raw as { add?: unknown }).add) ? (raw as { add: unknown[] }).add : []) {
+    if (additions.length >= MAX_ADDITIONS || apt.furniture.length + additions.length >= MAX_FURNITURE) break;
+    const a = p as { name?: unknown; size?: unknown; room?: unknown; reason?: unknown } | null;
+    if (!a || typeof a.name !== "string" || typeof a.reason !== "string" || !Array.isArray(a.size) || a.size.length !== 2) continue;
+    const name = a.name.trim(), size = a.size as number[], room = a.room as number;
+    if (!name || name.length > 40 || size.some(n => !Number.isInteger(n) || n < 10 || n > 300 || n % 10)) continue;
+    if (!Number.isInteger(room) || !rooms[room] || rooms[room].areaM2 < 6) continue;
+    const item: Furniture = { id: "AI" + (additions.length + 1), name, size: [size[0], size[1]], required: false };
+    if (!validAssignment(m, roles, item, room)) continue;
+    additions.push({ name, size: item.size, room, reason: a.reason.trim().slice(0, 200) });
+  }
   return {
-    hints: { roomOfItem: Object.fromEntries(assignments) }, roles,
+    hints: { roomOfItem: Object.fromEntries(assignments) }, roles, additions,
     summary: typeof raw.summary_ru === "string" && raw.summary_ru.trim() ? raw.summary_ru.trim() : local.summary,
   };
+}
+
+// Простое локальное дополнение: стулья к обеденному столу, если нет ни одного стула и есть место.
+function localAdditions(m: Model, roles: RoomRole[], rooms: RoomDescription[], assignments: Map<Id, number>): PlanAddition[] {
+  const apt = m.apt;
+  if (apt.furniture.some(f => kindOf(f.name) === "chair")) return [];
+  const table = apt.furniture.find(f => kindOf(f.name) === "dining_table" && assignments.has(f.id));
+  if (!table) return [];
+  const room = assignments.get(table.id)!;
+  if (!rooms[room] || rooms[room].areaM2 < 9) return [];
+  const seats = Math.min(Math.max(...table.size) >= 140 ? 4 : 2, MAX_FURNITURE - apt.furniture.length, MAX_ADDITIONS);
+  const chair: Furniture = { id: "AI1", name: "Стул", size: [40, 40], required: false };
+  if (seats <= 0 || !validAssignment(m, roles, chair, room)) return [];
+  return Array.from({ length: seats }, () => ({ name: "Стул", size: [40, 40] as [number, number], room, reason: "к обеденному столу" }));
 }
 
 // Для каждого размера отмечаем комнаты, где есть хотя бы одно допустимое
@@ -367,5 +398,6 @@ function localPlan(m: Model): RoomPlan {
     if (room !== undefined) assignments.set(f.id, room);
     else if (target !== undefined) assignments.set(f.id, target);
   }
-  return { hints: { roomOfItem: Object.fromEntries(assignments) }, roles, summary: notes.join(" ") };
+  return { hints: { roomOfItem: Object.fromEntries(assignments) }, roles, summary: notes.join(" "),
+    additions: localAdditions(m, roles, rooms, assignments) };
 }

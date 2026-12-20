@@ -77,6 +77,20 @@ assert.deepEqual(checked.roles.map(r => r.role), plan.roles.map(r => r.role));
 assert.equal(checked.roles[1].why, "Тихо");
 assert.equal(checked.summary, "План");
 assert.deepEqual(Object.keys(checked.hints.roomOfItem!).sort(), Object.keys(assignments).sort());
+const addApt = A("A02");
+const addRoom = plan.hints.roomOfItem!.D1;
+const withAdd = checkPlanAnswer(addApt, { add: [
+  { name: "Стул", size: [40, 40], room: addRoom, reason: "ok" },
+  { name: "Х".repeat(41), size: [40, 40], room: addRoom, reason: "длинное имя" },
+  { name: "Комод", size: [45, 40], room: addRoom, reason: "не кратно 10" },
+  { name: "Комод", size: [400, 40], room: addRoom, reason: "велик" },
+  { name: "Комод", size: [40, 40], room: 99, reason: "нет комнаты" },
+  { name: "Кровать", size: [90, 200], room: -1, reason: "?" }, null, 5,
+] });
+assert(withAdd.additions!.length <= 1);
+for (const ad of withAdd.additions!) assert(ad.name === "Стул" && ad.size[0] % 10 === 0);
+const many = checkPlanAnswer(addApt, { add: Array.from({ length: 20 }, () => ({ name: "Тумбочка", size: [40, 40], room: addRoom, reason: "x" })) });
+assert(many.additions!.length <= 6 && addApt.furniture.length + many.additions!.length <= 14);
 console.log("PASS комнаты, локальный план и проверка ответа ИИ");
 const studio: Apartment = {
   id: "bed-test", name: "Вход у левого края", outline: [[0, 0], [660, 0], [660, 450], [0, 450]],

@@ -47,6 +47,10 @@ const client = createMetrazhClient();
 const task = client.solveAll(apartments, { onStart: (id) => …, onApartment: (result) => … });   // статусы и результаты по одной квартире
 await task.promise;  task.cancel();                                                           // отмена при загрузке нового файла
 const t = client.solveApartment(editedApartment, { renovation: { keep_walls, allow_remove, allow_add } });  // пересчёт одной квартиры
+// client.plan(apartment) → PlanResponse { source, hints, roles, summary, additions?: {name,size,room,reason}[] }
+// additions — до 6 недостающих предметов, предложенных ИИ (стулья, тумбочка…). Фронт добавляет их в копию
+// квартиры как required:false с id "AI1", "AI2"…, проставляет hints.roomOfItem[id]=room и пересчитывает;
+// всего ≤ 14 предметов. results.json экспортируйте только по исходному авторасчёту.
 const r = await client.interpret(text, apartment, abortSignal);  // { source: "codex" | "local", intent, ms, fallbackReason? }
 ```
 `interpret` сам переключается на офлайн-разбор, если сервер `/api/interpret` недоступен. Ответ ИИ занимает около 8 секунд: показывайте индикатор и кнопку «Отменить».

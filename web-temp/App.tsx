@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import type { Apartment, Batch, SolveResult, VariantResult, Id, Wish, PlanResponse, RenovationPolicy } from "@metrazh/core";
+import type { Apartment, Batch, SolveResult, VariantResult, Id, Wish, PlanResponse, PlanAddition, RenovationPolicy } from "@metrazh/core";
 import { loadBatch, applyEdits, exportResults, nextAngle, prevAngle, newItemId, newWishId, suggestDecor, type DecorItem } from "@metrazh/core";
 import { createMetrazhClient } from "@metrazh/client";
 import { compileIntent, applyChips, CATALOG, type CompiledIntent, type CatalogKey } from "../src/core/intent";
@@ -204,7 +204,19 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
     setPlanning(true);
     try {
       const plan = await client.plan(a, controller.signal);
-      if (!controller.signal.aborted) recalc(a, { plan });
+      if (controller.signal.aborted) return;
+      // Предложенные ИИ предметы добавляем только в копию квартиры; экспорт идёт по исходному авторасчёту.
+      const taken = new Set([...a.furniture, ...s.removedFurniture].map(f => f.id));
+      const roomOfItem = { ...plan.hints.roomOfItem };
+      const added: Apartment["furniture"] = [];
+      for (const ad of plan.additions ?? []) {
+        if (a.furniture.length + added.length >= 14) break;
+        let n = added.length + 1; while (taken.has("AI" + n)) n++;
+        const id = "AI" + n; taken.add(id);
+        added.push({ id, name: ad.name, size: ad.size, required: false });
+        roomOfItem[id] = ad.room;
+      }
+      recalc({ ...a, furniture: [...a.furniture, ...added] }, { plan: { ...plan, hints: { ...plan.hints, roomOfItem } } });
     } catch {
       if (!controller.signal.aborted) alert("Не удалось составить план комнат.");
     } finally { setPlanning(false); }
@@ -250,6 +262,9 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
       <section className="note" aria-live="polite">
         <strong>План без ремонта · {s.plan.source === "codex" ? "ИИ" : "локальные правила"}</strong>
         <div>{s.plan.summary}</div>
+        {!!s.plan.additions?.length && <div>ИИ добавил: {Object.values(s.plan.additions.reduce((g, ad) => {
+          const k = ad.name + "|" + ad.reason; (g[k] ??= { ...ad, n: 0 }).n++; return g;
+        }, {} as Record<string, PlanAddition & { n: number }>)).map(g => g.name + (g.n > 1 ? " ×" + g.n : "") + " — " + g.reason).join(", ")}</div>}
         <div className="chips">{s.plan.roles.map(r =>
           <span key={r.room} className="room-role" title={r.why}>Комната {r.room + 1} · {r.role}</span>)}</div>
       </section>}
