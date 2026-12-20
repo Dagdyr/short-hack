@@ -1,0 +1,1798 @@
+{
+  "version": 1,
+  "unit": "cm",
+  "grid": 10,
+  "apartments": [
+    {
+      "id": "B01",
+      "name": "Однушка с отдельной спальней",
+      "outline": [
+        [
+          700,
+          500
+        ],
+        [
+          0,
+          500
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          700,
+          0
+        ]
+      ],
+      "entry": [
+        500,
+        500,
+        590,
+        500
+      ],
+      "windows": [
+        [
+          100,
+          0,
+          300,
+          0
+        ],
+        [
+          520,
+          0,
+          660,
+          0
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            420,
+            0,
+            420,
+            500
+          ],
+          "door": [
+            420,
+            60,
+            420,
+            150
+          ],
+          "load_bearing": false
+        }
+      ],
+      "furniture": [
+        {
+          "id": "B",
+          "name": "Двуспальная кровать",
+          "size": [
+            160,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "W",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": true
+        },
+        {
+          "id": "A",
+          "name": "Кресло",
+          "size": [
+            80,
+            80
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "near_window",
+          "items": [
+            "D"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "separate",
+          "items": [
+            "B",
+            "C"
+          ]
+        },
+        {
+          "id": "p3",
+          "type": "same_room",
+          "items": [
+            "B",
+            "W"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B02",
+      "name": "Г-образная трёшка",
+      "outline": [
+        [
+          0,
+          0
+        ],
+        [
+          800,
+          0
+        ],
+        [
+          800,
+          400
+        ],
+        [
+          400,
+          400
+        ],
+        [
+          400,
+          700
+        ],
+        [
+          0,
+          700
+        ]
+      ],
+      "entry": [
+        100,
+        700,
+        190,
+        700
+      ],
+      "windows": [
+        [
+          0,
+          450,
+          0,
+          600
+        ],
+        [
+          500,
+          0,
+          700,
+          0
+        ],
+        [
+          0,
+          100,
+          0,
+          250
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            0,
+            400,
+            400,
+            400
+          ],
+          "door": [
+            150,
+            400,
+            240,
+            400
+          ],
+          "load_bearing": true
+        },
+        {
+          "id": "w2",
+          "line": [
+            400,
+            0,
+            400,
+            400
+          ],
+          "door": [
+            400,
+            150,
+            400,
+            240
+          ],
+          "load_bearing": false
+        }
+      ],
+      "furniture": [
+        {
+          "id": "B",
+          "name": "Двуспальная кровать",
+          "size": [
+            160,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "S",
+          "name": "Односпальная кровать",
+          "size": [
+            90,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "W1",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "W2",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": true
+        },
+        {
+          "id": "T",
+          "name": "Обеденный стол",
+          "size": [
+            140,
+            80
+          ],
+          "required": true
+        },
+        {
+          "id": "H",
+          "name": "Стул",
+          "size": [
+            60,
+            60
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "separate",
+          "items": [
+            "B",
+            "S"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "near_window",
+          "items": [
+            "D"
+          ]
+        },
+        {
+          "id": "p3",
+          "type": "same_room",
+          "items": [
+            "S",
+            "D"
+          ]
+        },
+        {
+          "id": "p4",
+          "type": "same_room",
+          "items": [
+            "C",
+            "T"
+          ]
+        },
+        {
+          "id": "p5",
+          "type": "separate",
+          "items": [
+            "B",
+            "C"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B03",
+      "name": "Длинная квартира-вагон",
+      "outline": [
+        [
+          1000,
+          360
+        ],
+        [
+          0,
+          360
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          1000,
+          0
+        ]
+      ],
+      "entry": [
+        0,
+        140,
+        0,
+        230
+      ],
+      "windows": [
+        [
+          100,
+          360,
+          250,
+          360
+        ],
+        [
+          420,
+          360,
+          580,
+          360
+        ],
+        [
+          760,
+          360,
+          920,
+          360
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            330,
+            0,
+            330,
+            360
+          ],
+          "door": [
+            330,
+            40,
+            330,
+            130
+          ],
+          "load_bearing": false
+        },
+        {
+          "id": "w2",
+          "line": [
+            660,
+            0,
+            660,
+            360
+          ],
+          "door": [
+            660,
+            130,
+            660,
+            220
+          ],
+          "load_bearing": true
+        }
+      ],
+      "furniture": [
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": true
+        },
+        {
+          "id": "B",
+          "name": "Двуспальная кровать",
+          "size": [
+            160,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "W",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D1",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D2",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "L",
+          "name": "Стеллаж",
+          "size": [
+            90,
+            40
+          ],
+          "required": false
+        },
+        {
+          "id": "K",
+          "name": "Комод",
+          "size": [
+            100,
+            50
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "near_window",
+          "items": [
+            "D1"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "near_window",
+          "items": [
+            "D2"
+          ]
+        },
+        {
+          "id": "p3",
+          "type": "separate",
+          "items": [
+            "D1",
+            "D2"
+          ]
+        },
+        {
+          "id": "p4",
+          "type": "separate",
+          "items": [
+            "B",
+            "C"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B04",
+      "name": "Студия без перегородок",
+      "outline": [
+        [
+          600,
+          600
+        ],
+        [
+          0,
+          600
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          600,
+          0
+        ]
+      ],
+      "entry": [
+        0,
+        60,
+        0,
+        150
+      ],
+      "windows": [
+        [
+          150,
+          600,
+          450,
+          600
+        ],
+        [
+          600,
+          250,
+          600,
+          450
+        ]
+      ],
+      "walls": [],
+      "furniture": [
+        {
+          "id": "B",
+          "name": "Двуспальная кровать",
+          "size": [
+            160,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": true
+        },
+        {
+          "id": "T",
+          "name": "Обеденный стол",
+          "size": [
+            140,
+            80
+          ],
+          "required": true
+        },
+        {
+          "id": "D",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "W",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "K",
+          "name": "Комод",
+          "size": [
+            100,
+            50
+          ],
+          "required": false
+        },
+        {
+          "id": "A",
+          "name": "Кресло",
+          "size": [
+            80,
+            80
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "separate",
+          "items": [
+            "B",
+            "C"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "near_window",
+          "items": [
+            "D"
+          ]
+        },
+        {
+          "id": "p3",
+          "type": "same_room",
+          "items": [
+            "C",
+            "T"
+          ]
+        },
+        {
+          "id": "p4",
+          "type": "separate",
+          "items": [
+            "B",
+            "D"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B05",
+      "name": "Длинный диван не влезает",
+      "outline": [
+        [
+          800,
+          400
+        ],
+        [
+          0,
+          400
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          800,
+          0
+        ]
+      ],
+      "entry": [
+        180,
+        400,
+        270,
+        400
+      ],
+      "windows": [
+        [
+          100,
+          0,
+          300,
+          0
+        ],
+        [
+          500,
+          0,
+          700,
+          0
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            400,
+            0,
+            400,
+            400
+          ],
+          "door": [
+            400,
+            150,
+            400,
+            240
+          ],
+          "load_bearing": false
+        }
+      ],
+      "furniture": [
+        {
+          "id": "C",
+          "name": "Длинный угловой диван",
+          "size": [
+            420,
+            100
+          ],
+          "required": true
+        },
+        {
+          "id": "T",
+          "name": "Обеденный стол",
+          "size": [
+            140,
+            80
+          ],
+          "required": true
+        },
+        {
+          "id": "W",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "A",
+          "name": "Кресло",
+          "size": [
+            80,
+            80
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "same_room",
+          "items": [
+            "C",
+            "T"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "near_window",
+          "items": [
+            "T"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B06",
+      "name": "Квартира с нишей",
+      "outline": [
+        [
+          0,
+          0
+        ],
+        [
+          900,
+          0
+        ],
+        [
+          900,
+          600
+        ],
+        [
+          600,
+          600
+        ],
+        [
+          600,
+          500
+        ],
+        [
+          300,
+          500
+        ],
+        [
+          300,
+          600
+        ],
+        [
+          0,
+          600
+        ]
+      ],
+      "entry": [
+        400,
+        0,
+        490,
+        0
+      ],
+      "windows": [
+        [
+          0,
+          250,
+          0,
+          450
+        ],
+        [
+          900,
+          200,
+          900,
+          400
+        ],
+        [
+          100,
+          600,
+          250,
+          600
+        ],
+        [
+          650,
+          600,
+          850,
+          600
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            300,
+            0,
+            300,
+            500
+          ],
+          "door": [
+            300,
+            200,
+            300,
+            290
+          ],
+          "load_bearing": true
+        },
+        {
+          "id": "w2",
+          "line": [
+            600,
+            0,
+            600,
+            500
+          ],
+          "door": [
+            600,
+            300,
+            600,
+            390
+          ],
+          "load_bearing": false
+        }
+      ],
+      "furniture": [
+        {
+          "id": "B",
+          "name": "Двуспальная кровать",
+          "size": [
+            160,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "S",
+          "name": "Односпальная кровать",
+          "size": [
+            90,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "W1",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "W2",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D1",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D2",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": true
+        },
+        {
+          "id": "T",
+          "name": "Обеденный стол",
+          "size": [
+            140,
+            80
+          ],
+          "required": true
+        },
+        {
+          "id": "K",
+          "name": "Комод",
+          "size": [
+            100,
+            50
+          ],
+          "required": false
+        },
+        {
+          "id": "L",
+          "name": "Стеллаж",
+          "size": [
+            90,
+            40
+          ],
+          "required": false
+        },
+        {
+          "id": "A",
+          "name": "Кресло",
+          "size": [
+            80,
+            80
+          ],
+          "required": false
+        },
+        {
+          "id": "H",
+          "name": "Стул",
+          "size": [
+            60,
+            60
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "near_window",
+          "items": [
+            "D1"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "near_window",
+          "items": [
+            "D2"
+          ]
+        },
+        {
+          "id": "p3",
+          "type": "separate",
+          "items": [
+            "B",
+            "S"
+          ]
+        },
+        {
+          "id": "p4",
+          "type": "same_room",
+          "items": [
+            "S",
+            "D2"
+          ]
+        },
+        {
+          "id": "p5",
+          "type": "same_room",
+          "items": [
+            "B",
+            "D1"
+          ]
+        },
+        {
+          "id": "p6",
+          "type": "same_room",
+          "items": [
+            "C",
+            "T"
+          ]
+        },
+        {
+          "id": "p7",
+          "type": "separate",
+          "items": [
+            "C",
+            "B"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B07",
+      "name": "Три комнаты и гостиная",
+      "outline": [
+        [
+          1000,
+          800
+        ],
+        [
+          0,
+          800
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          1000,
+          0
+        ]
+      ],
+      "entry": [
+        450,
+        800,
+        540,
+        800
+      ],
+      "windows": [
+        [
+          80,
+          0,
+          260,
+          0
+        ],
+        [
+          440,
+          0,
+          620,
+          0
+        ],
+        [
+          780,
+          0,
+          940,
+          0
+        ],
+        [
+          100,
+          800,
+          300,
+          800
+        ],
+        [
+          700,
+          800,
+          900,
+          800
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            0,
+            500,
+            1000,
+            500
+          ],
+          "door": [
+            480,
+            500,
+            570,
+            500
+          ],
+          "load_bearing": true
+        },
+        {
+          "id": "w2",
+          "line": [
+            350,
+            0,
+            350,
+            500
+          ],
+          "door": [
+            350,
+            100,
+            350,
+            190
+          ],
+          "load_bearing": false
+        },
+        {
+          "id": "w3",
+          "line": [
+            700,
+            0,
+            700,
+            500
+          ],
+          "door": [
+            700,
+            100,
+            700,
+            190
+          ],
+          "load_bearing": false
+        }
+      ],
+      "furniture": [
+        {
+          "id": "B",
+          "name": "Двуспальная кровать",
+          "size": [
+            160,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "S1",
+          "name": "Односпальная кровать",
+          "size": [
+            90,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "S2",
+          "name": "Односпальная кровать",
+          "size": [
+            90,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "W1",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "W2",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "W3",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D1",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D2",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": true
+        },
+        {
+          "id": "T",
+          "name": "Обеденный стол",
+          "size": [
+            140,
+            80
+          ],
+          "required": true
+        },
+        {
+          "id": "P",
+          "name": "Пианино",
+          "size": [
+            150,
+            70
+          ],
+          "required": true
+        },
+        {
+          "id": "K",
+          "name": "Комод",
+          "size": [
+            100,
+            50
+          ],
+          "required": false
+        },
+        {
+          "id": "A",
+          "name": "Кресло",
+          "size": [
+            80,
+            80
+          ],
+          "required": false
+        },
+        {
+          "id": "L",
+          "name": "Стеллаж",
+          "size": [
+            90,
+            40
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "separate",
+          "items": [
+            "B",
+            "S1"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "separate",
+          "items": [
+            "B",
+            "S2"
+          ]
+        },
+        {
+          "id": "p3",
+          "type": "same_room",
+          "items": [
+            "S1",
+            "D1"
+          ]
+        },
+        {
+          "id": "p4",
+          "type": "same_room",
+          "items": [
+            "S2",
+            "D2"
+          ]
+        },
+        {
+          "id": "p5",
+          "type": "near_window",
+          "items": [
+            "D1"
+          ]
+        },
+        {
+          "id": "p6",
+          "type": "near_window",
+          "items": [
+            "D2"
+          ]
+        },
+        {
+          "id": "p7",
+          "type": "same_room",
+          "items": [
+            "C",
+            "T"
+          ]
+        },
+        {
+          "id": "p8",
+          "type": "separate",
+          "items": [
+            "P",
+            "B"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B08",
+      "name": "Маленькая однушка",
+      "outline": [
+        [
+          450,
+          600
+        ],
+        [
+          0,
+          600
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          450,
+          0
+        ]
+      ],
+      "entry": [
+        0,
+        450,
+        0,
+        540
+      ],
+      "windows": [
+        [
+          150,
+          0,
+          300,
+          0
+        ],
+        [
+          200,
+          600,
+          350,
+          600
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            0,
+            350,
+            450,
+            350
+          ],
+          "door": [
+            300,
+            350,
+            390,
+            350
+          ],
+          "load_bearing": false
+        }
+      ],
+      "furniture": [
+        {
+          "id": "S",
+          "name": "Односпальная кровать",
+          "size": [
+            90,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "W",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "H",
+          "name": "Стул",
+          "size": [
+            60,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "K",
+          "name": "Комод",
+          "size": [
+            100,
+            50
+          ],
+          "required": false
+        },
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "near_window",
+          "items": [
+            "D"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "same_room",
+          "items": [
+            "D",
+            "H"
+          ]
+        },
+        {
+          "id": "p3",
+          "type": "separate",
+          "items": [
+            "S",
+            "C"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B09",
+      "name": "Детская для двоих",
+      "outline": [
+        [
+          700,
+          700
+        ],
+        [
+          0,
+          700
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          700,
+          0
+        ]
+      ],
+      "entry": [
+        0,
+        300,
+        0,
+        390
+      ],
+      "windows": [
+        [
+          700,
+          100,
+          700,
+          250
+        ],
+        [
+          700,
+          450,
+          700,
+          600
+        ],
+        [
+          0,
+          500,
+          0,
+          640
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            350,
+            0,
+            350,
+            700
+          ],
+          "door": [
+            350,
+            120,
+            350,
+            210
+          ],
+          "load_bearing": true
+        },
+        {
+          "id": "w2",
+          "line": [
+            350,
+            350,
+            700,
+            350
+          ],
+          "door": [
+            480,
+            350,
+            570,
+            350
+          ],
+          "load_bearing": false
+        }
+      ],
+      "furniture": [
+        {
+          "id": "S1",
+          "name": "Односпальная кровать",
+          "size": [
+            90,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "S2",
+          "name": "Односпальная кровать",
+          "size": [
+            90,
+            200
+          ],
+          "required": true
+        },
+        {
+          "id": "D1",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "D2",
+          "name": "Письменный стол",
+          "size": [
+            120,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "W1",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "W2",
+          "name": "Шкаф",
+          "size": [
+            150,
+            60
+          ],
+          "required": true
+        },
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": true
+        },
+        {
+          "id": "L",
+          "name": "Стеллаж",
+          "size": [
+            90,
+            40
+          ],
+          "required": false
+        },
+        {
+          "id": "P",
+          "name": "Пианино",
+          "size": [
+            150,
+            70
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "separate",
+          "items": [
+            "S1",
+            "S2"
+          ]
+        },
+        {
+          "id": "p2",
+          "type": "same_room",
+          "items": [
+            "S1",
+            "D1"
+          ]
+        },
+        {
+          "id": "p3",
+          "type": "same_room",
+          "items": [
+            "S2",
+            "D2"
+          ]
+        },
+        {
+          "id": "p4",
+          "type": "near_window",
+          "items": [
+            "D1"
+          ]
+        },
+        {
+          "id": "p5",
+          "type": "near_window",
+          "items": [
+            "D2"
+          ]
+        },
+        {
+          "id": "p6",
+          "type": "separate",
+          "items": [
+            "P",
+            "S1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "B10",
+      "name": "Бильярд не помещается",
+      "outline": [
+        [
+          500,
+          400
+        ],
+        [
+          0,
+          400
+        ],
+        [
+          0,
+          0
+        ],
+        [
+          500,
+          0
+        ]
+      ],
+      "entry": [
+        50,
+        400,
+        140,
+        400
+      ],
+      "windows": [
+        [
+          300,
+          0,
+          450,
+          0
+        ]
+      ],
+      "walls": [
+        {
+          "id": "w1",
+          "line": [
+            250,
+            0,
+            250,
+            400
+          ],
+          "door": [
+            250,
+            150,
+            250,
+            240
+          ],
+          "load_bearing": false
+        }
+      ],
+      "furniture": [
+        {
+          "id": "G",
+          "name": "Бильярдный стол",
+          "size": [
+            450,
+            450
+          ],
+          "required": true
+        },
+        {
+          "id": "C",
+          "name": "Диван",
+          "size": [
+            200,
+            90
+          ],
+          "required": true
+        },
+        {
+          "id": "A",
+          "name": "Кресло",
+          "size": [
+            80,
+            80
+          ],
+          "required": false
+        }
+      ],
+      "wishes": [
+        {
+          "id": "p1",
+          "type": "same_room",
+          "items": [
+            "C",
+            "A"
+          ]
+        }
+      ]
+    }
+  ]
+}
