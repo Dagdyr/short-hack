@@ -48,6 +48,27 @@ export function App() {
     });
     t.promise.catch(() => {});
   }
+  // Фото планировки: ИИ распознаёт план и собирает квартиру по FORMAT.md, дальше — обычный расчёт.
+  const [photo, setPhoto] = useState<{ busy: boolean; error: string }>({ busy: false, error: "" });
+  async function shrink(f: File): Promise<string> {
+    const img = await createImageBitmap(f); const k = Math.min(1, 1600 / Math.max(img.width, img.height));
+    const c = document.createElement("canvas"); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+    const g = c.getContext("2d")!; g.fillStyle = "#fff"; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.9);
+  }
+  async function onPhoto(f: File) {
+    setPhoto({ busy: true, error: "" });
+    try {
+      const taken = new Set(batch?.apartments.map(a => a.id) ?? []);
+      let n = 1; while (taken.has("PHOTO" + n)) n++;
+      const apt = await client.photoPlan(await shrink(f), "PHOTO" + n);
+      const base = batch ? batch.apartments.slice(-9) : [];
+      const next = { version: 1, unit: "cm", grid: 10, apartments: [...base, apt] };
+      await onFile(new File([JSON.stringify(next)], "batch.json"));
+      setSel(apt.id);
+      setPhoto({ busy: false, error: "" });
+    } catch (e) { setPhoto({ busy: false, error: (e as Error).message }); }
+  }
   async function loadDemo() { const r = await fetch("/batch.json"); onFile(new File([await r.text()], "batch.json")); }
   useEffect(() => { if (new URLSearchParams(location.search).has("demo")) loadDemo(); }, []);
 
@@ -119,11 +140,14 @@ export function App() {
     <div className="app">
       <header>
         <div className="brand">Метраж <span>два плана в одном масштабе</span></div>
+        <label className={"btn" + (photo.busy ? " disabled" : "")} title="Фото или скан плана с размерами и мебелью — ИИ составит квартиру, затем сервис расставит мебель">{photo.busy ? "Распознаю фото…" : "Фото планировки"}<input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={photo.busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); }} /></label>
         <label className="btn">Загрузить batch.json<input type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} /></label>
         <button className="btn ghost" onClick={loadDemo}>Открытый набор (6 квартир)</button>
         <button className="btn primary" disabled={!allDone} onClick={download} title={allDone ? "Исходный автоматический расчёт" : "Дождитесь окончания расчёта"}>Скачать results.json</button>
       </header>
       {fileError && <div className="error">Ошибка файла: {fileError}</div>}
+      {photo.busy && <div className="empty">ИИ распознаёт план с фото: стены, проёмы, окна, размеры и мебель. Обычно это занимает 30–90 секунд…</div>}
+      {photo.error && <div className="error">Не удалось распознать фото: {photo.error}</div>}
       {!batch && !fileError && <div className="empty">Загрузите batch.json с квартирами — сервис расставит мебель без ремонта и предложит перепланировку.</div>}
       {batch && <div className="layout">
         <aside>

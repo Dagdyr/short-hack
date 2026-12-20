@@ -16,6 +16,8 @@ export interface MetrazhClient {
   interpret(text: string, apartment: Apartment, signal?: AbortSignal): Promise<InterpretResponse>;
   /** Назначение комнат без координат. При недоступности Codex используем локальные правила. */
   plan(apartment: Apartment, signal?: AbortSignal): Promise<PlanResponse>;
+  /** Фото планировки → квартира в формате batch.json (распознаёт ИИ на локальном сервере). */
+  photoPlan(imageDataUrl: string, id: string, signal?: AbortSignal): Promise<Apartment>;
   dispose(): void;
 }
 
@@ -67,6 +69,13 @@ export function createMetrazhClient(): MetrazhClient {
         if (signal?.aborted) throw e;
         return { source: "local", intent: parseLocal(text, apartment), ms: 0, fallbackReason: String((e as Error).message) };
       }
+    },
+    photoPlan: async (image, id, signal) => {
+      const timeout = AbortSignal.timeout(330000);
+      const res = await fetch("/api/photo-plan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ image, id }), signal: signal ? AbortSignal.any([signal, timeout]) : timeout });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok || !body.apartment) throw new Error(body.error ?? "Сервер ИИ недоступен (HTTP " + res.status + ")");
+      return body.apartment as Apartment;
     },
     plan: async (apartment, signal) => {
       try {
