@@ -71,7 +71,6 @@ export function DecorGlyph({ item, Y }: { item: DecorItem; Y: (y: number) => num
   const { x, y, angle } = item;
   const [w, h] = angle % 180 ? [item.h, item.w] : [item.w, item.h];
   return <g transform={`translate(${x + item.w / 2} ${Y(y + item.h / 2)}) rotate(${-angle}) translate(${-w / 2} ${-h / 2})`}>
-    <title>{item.name}</title>
     {shape(item.kind, w, h)}
   </g>;
 }

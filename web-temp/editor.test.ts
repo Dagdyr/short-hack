@@ -9,6 +9,7 @@ import {
 import { draftItems, editPlacement, record, scenario, undo } from "./drafts";
 import { axisLine, checkDraft, replaceWall, shiftWall, withDoor } from "./walls";
 import { WallEditor } from "./WallEditor";
+import { decorGeometry } from "./decor";
 
 const a: Apartment = {
   id: "test", name: "Тест", outline: [[0, 0], [500, 0], [500, 400], [0, 400]],
@@ -83,4 +84,37 @@ test("Расстановка учитывает фиксированный пр�
   for (let i = 0; i < 25; i++) s = editPlacement(s, selected, p => ({ ...p, y: p.y + 10 }));
   assert.equal(s.history.base.length, 20);
   assert.deepEqual(output(), before);
+});
+
+test("Правки декора независимы от мебели, отменяются по жестам и не меняют экспорт", () => {
+  const result = solveApartment(a, { fixedChange: change, restarts: 1 });
+  assert.ok(result.base.ok && result.remodel.ok);
+  const initial = scenario(a, result);
+  const original = initial.drafts.decor.base;
+  const batch = { version: 1, unit: "cm", grid: 10, apartments: [a] } as const;
+  const before = exportResults({ ...batch, apartments: [a] }, [result]);
+  assert.ok(before.ok);
+  const item = decorGeometry(a, null, result.base.items).create("tv_stand", original);
+  const selection = { variant: "base", id: item.id } as const;
+  let s = record(initial, "base", { decor: [...original, item] });
+  const added = s.drafts.decor.base;
+  const gesture = Symbol();
+  for (let i = 0; i < 5; i++) s = editPlacement(s, selection, p => ({ ...p, x: p.x + 10 }), gesture);
+  assert.equal(s.history.base.length, 2);
+  assert.equal(s.drafts.decor.base.at(-1)?.x, item.x + 50);
+  s = editPlacement(s, selection, p => ({ ...p, angle: 270 }));
+  const rotated = s.drafts.decor.base;
+  assert.deepEqual(rotated.at(-1), { ...item, x: item.x + 50, angle: 270, w: 40, h: 160 });
+  assert.deepEqual(draftItems(s, "base"), result.base.items);
+  s = editPlacement(s, { variant: "base", id: "f" }, p => ({ ...p, x: p.x + 10 }));
+  assert.equal(s.drafts.decor.base, rotated);
+  s = editPlacement(s, selection, () => null);
+  assert.deepEqual(s.drafts.decor.base, original);
+  s = undo(s, "base");
+  assert.equal(s.drafts.decor.base, rotated);
+  s = undo(undo(undo(s, "base"), "base"), "base");
+  assert.equal(s.drafts.decor.base, added);
+  assert.equal(undo(s, "base").drafts.decor.base, original);
+  assert.equal(s.drafts.decor.remodel, initial.drafts.decor.remodel);
+  assert.deepEqual(exportResults({ ...batch, apartments: [a] }, [s.result]), before);
 });

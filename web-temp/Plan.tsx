@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from "react";
-import type { Apartment, Placement, PlanCheck, RuleReport, WallChange, Id, Seg } from "@metrazh/core";
-import { buildModel, rectOf, snapPoint, suggestDecor, wallsOf } from "@metrazh/core";
+import type { Apartment, DecorItem, Placement, PlanCheck, RuleReport, WallChange, Id } from "@metrazh/core";
+import { buildModel, rectOf, snapPoint, wallsOf } from "@metrazh/core";
+import { decorGeometry, segMinus } from "./decor";
 import { DecorGlyph, decorSummary } from "./decorGlyph";
 import { Glyph, shortLabel } from "./furnitureGlyph";
 
@@ -11,14 +12,9 @@ export interface PlanProps {
   bbox: { w: number; h: number };
   roomRoles?: { room: number; role: string }[];
   showDecor?: boolean;
+  decor?: DecorItem[];
 }
 const M = 40; // поля в см
-
-function segMinus(line: Seg, door: Seg | null): Seg[] {
-  if (!door) return [line];
-  const v = line[0] === line[2];
-  return v ? [[line[0], line[1], line[0], door[1]], [line[0], door[3], line[0], line[3]]] : [[line[0], line[1], door[0], line[1]], [door[2], line[1], line[2], line[1]]];
-}
 
 function roomLabels(a: Apartment, roles: PlanProps["roomRoles"], change: WallChange | null, items: Placement[]) {
   if (!roles?.length) return [];
@@ -64,9 +60,11 @@ function roomLabels(a: Apartment, roles: PlanProps["roomRoles"], change: WallCha
   });
 }
 
-export function Plan({ apartment: a, change, roomRoles, showDecor = true, items, check, rules, scale, selected, onSelect, onMove, bbox, wallLayer }: PlanProps) {
+export function Plan({ apartment: a, change, roomRoles, showDecor = true, decor = [], items, check, rules, scale, selected, onSelect, onMove, bbox, wallLayer }: PlanProps) {
   const svg = useRef<SVGSVGElement>(null);
-  const decor = useMemo(() => suggestDecor(a, change, items), [a, change, items]);
+  const geometry = useMemo(() => decorGeometry(a, change, items), [a, change, items]);
+  const visibleDecor = showDecor ? [...decor.filter(d => d.kind === "rug"), ...decor.filter(d => d.kind !== "rug")]
+    .map(item => ({ item, warning: geometry.warning(item) })) : [];
   const rooms: PlanProps["roomRoles"] = check ? (check.rules as any).rooms : undefined;
   const labels = useMemo(() => {
     const roles = new Map(rooms?.map(r => [r.room, r]));
@@ -81,6 +79,14 @@ export function Plan({ apartment: a, change, roomRoles, showDecor = true, items,
     const p = pt.matrixTransform(svg.current!.getScreenCTM()!.inverse());
     return { x: p.x, y: H - p.y };
   };
+  function startDrag(e: React.PointerEvent, p: Placement) {
+    e.stopPropagation();
+    onSelect?.(p.id);
+    if (!onMove) return;
+    svg.current!.setPointerCapture(e.pointerId);
+    const c = toCm(e);
+    setDrag({ id: p.id, gesture: Symbol(), dx: c.x - p.x, dy: c.y - p.y });
+  }
   const bad = new Set((check?.violations ?? []).flatMap((v) => v.items ?? []));
   const badWalls = new Set((check?.violations ?? []).flatMap((v) => v.walls ?? []));
   const removed = new Set(change?.remove ?? []);
@@ -93,18 +99,14 @@ export function Plan({ apartment: a, change, roomRoles, showDecor = true, items,
       onPointerMove={(e) => { if (!drag || !onMove) return; const p = toCm(e); const s = snapPoint({ x: p.x - drag.dx, y: p.y - drag.dy }); onMove(drag.id, s.x, s.y, drag.gesture); }}
       onPointerUp={() => setDrag(null)} onPointerCancel={() => setDrag(null)} onLostPointerCapture={() => setDrag(null)} onPointerDown={(e) => { if (e.target === svg.current) onSelect?.(null); }}>
       <defs><pattern id="grid" width="50" height="50" patternUnits="userSpaceOnUse"><path d="M50 0H0V50" fill="none" stroke="#E8EDF3" strokeWidth="1" /></pattern></defs>
-      {/* У декора нет событий мыши, поэтому подсказку показывает пол под ним. */}
-      <polygon points={outlinePts} fill="url(#grid)" stroke="none" onPointerMove={e => {
-        const title = e.currentTarget.querySelector("title");
-        if (!title || drag) return;
-        const { x, y } = toCm(e);
-        const name = decor.find(d => x >= d.x && x <= d.x + d.w && y >= d.y && y <= d.y + d.h)?.name ?? "";
-        if (title.textContent !== name) title.textContent = name;
-      }}>
-        {showDecor && decor.length > 0 && <title />}
-      </polygon>
-      {showDecor && <g className="decor-layer" pointerEvents="none" opacity={wallLayer ? 0.35 : 1}>
-        {decor.map(item => <DecorGlyph key={item.id} item={item} Y={Y} />)}
+      <polygon points={outlinePts} fill="url(#grid)" stroke="none" onPointerDown={() => onSelect?.(null)} />
+      {showDecor && <g className="decor-layer" pointerEvents={wallLayer ? "none" : undefined} opacity={wallLayer ? 0.35 : 1}>
+        {visibleDecor.map(({ item, warning }) => <g key={item.id} className={onMove ? "item movable" : "item"}
+          onPointerDown={e => startDrag(e, item)}>
+          <title>{warning ? item.name + " · " + warning : item.name}</title>
+          <rect x={item.x} y={Y(item.y + item.h)} width={item.w} height={item.h} fill="transparent" />
+          <DecorGlyph item={item} Y={Y} />
+        </g>)}
       </g>}
       {labels.map(({ room, role, x, y, fontSize }) =>
         <text key={room} x={x} y={Y(y)} fontSize={fontSize} fontWeight={600} fill="#BBC7D8"
@@ -138,7 +140,7 @@ export function Plan({ apartment: a, change, roomRoles, showDecor = true, items,
         const [x0, y0, x1, y1] = rectOf(f, p); const w = x1 - x0, h = y1 - y0;
         const isBad = bad.has(p.id), isSel = selected === p.id;
         return <g key={p.id} className={"item" + (onMove ? " movable" : "")}
-          onPointerDown={(e) => { e.stopPropagation(); onSelect?.(p.id); if (onMove) { (e.target as Element).setPointerCapture?.(e.pointerId); const c = toCm(e); setDrag({ id: p.id, gesture: Symbol(), dx: c.x - p.x, dy: c.y - p.y }); } }}>
+          onPointerDown={e => startDrag(e, p)}>
           <rect x={x0} y={Y(y1)} width={w} height={h} rx={3}
             fill={isBad ? "#FEE2E2" : f.required ? "#DBEAFE" : "#F1F5F9"}
             stroke={isSel ? "#7C3AED" : isBad ? "#B91C1C" : f.required ? "#2563EB" : "#64748B"} strokeWidth={isSel ? 4 : 2} strokeDasharray={f.required ? undefined : "6 4"} />
@@ -159,8 +161,20 @@ export function Plan({ apartment: a, change, roomRoles, showDecor = true, items,
         </g>;
       })}
       </g>
+      {/* За рамку можно вытянуть даже полностью закрытый мебелью предмет. */}
+      {visibleDecor.map(({ item, warning }) => {
+        const active = item.id === selected;
+        if (!warning && !active) return null;
+        const pad = warning ? 5 : 0;
+        return <g key={item.id} className={onMove ? "item movable" : "item"} fill="none"
+          pointerEvents={wallLayer ? "none" : "stroke"} onPointerDown={e => startDrag(e, item)}>
+          <title>{warning ? item.name + " · " + warning : item.name}</title>
+          {warning && <rect x={item.x} y={Y(item.y + item.h)} width={item.w} height={item.h} stroke="#B91C1C" strokeWidth={4} />}
+          {active && <rect x={item.x - pad} y={Y(item.y + item.h) - pad} width={item.w + 2 * pad} height={item.h + 2 * pad} stroke="#7C3AED" strokeWidth={4} />}
+        </g>;
+      })}
       {wallLayer?.(toCm, Y)}
     </svg>
-    {showDecor && <div className="small decor-summary">Декор: {decorSummary(decor) || "нет рекомендаций"}</div>}
+    {showDecor && <div className="small decor-summary">Декор: {decorSummary(decor) || "нет предметов"}</div>}
   </>;
 }

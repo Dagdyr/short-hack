@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Apartment, Batch, SolveResult, VariantResult, Id, Wish, PlanResponse, RenovationPolicy } from "@metrazh/core";
-import { loadBatch, applyEdits, exportResults, nextAngle, prevAngle, newItemId, newWishId } from "@metrazh/core";
+import { loadBatch, applyEdits, exportResults, nextAngle, prevAngle, newItemId, newWishId, suggestDecor, type DecorItem } from "@metrazh/core";
 import { createMetrazhClient } from "@metrazh/client";
 import { compileIntent, applyChips, CATALOG, type CompiledIntent, type CatalogKey } from "../src/core/intent";
 import { Plan, type PlanProps } from "./Plan";
 import { CustomFurniture } from "./CustomFurniture";
+import { DECOR_CATALOG, decorGeometry } from "./decor";
 import { WallEditor } from "./WallEditor";
 import { checkDraft, isWallIssue } from "./walls";
 import { autoChange, draftItems, editPlacement, record, scenario, undo, type Scenario, type Selection } from "./drafts";
@@ -22,7 +23,7 @@ export function App() {
   const [batch, setBatch] = useState<Batch | null>(null);
   const [invalid, setInvalid] = useState<Map<Id, string>>(new Map());
   const [fileError, setFileError] = useState<string>("");
-  const [auto, setAuto] = useState<Map<Id, SolveResult>>(new Map());
+  const [auto, setAuto] = useState<Map<Id, Scenario>>(new Map());
   const [statuses, setStatuses] = useState<Map<Id, Status>>(new Map());
   const [sel, setSel] = useState<Id | null>(null);
   const [scen, setScen] = useState<Map<Id, Scenario>>(new Map());
@@ -39,7 +40,11 @@ export function App() {
     setSel(good[0]?.id ?? res.batch.apartments[0]?.id ?? null);
     const t = client.solveAll(good, {
       onStart: (id) => setStatuses((m) => new Map(m).set(id, "solving")),
-      onApartment: (r) => { setAuto((m) => new Map(m).set(r.id, r)); setStatuses((m) => new Map(m).set(r.id, statusOf(r))); },
+      onApartment: (r) => {
+        const initial = scenario(good.find(a => a.id === r.id)!, r);
+        setAuto(m => new Map(m).set(r.id, initial));
+        setStatuses(m => new Map(m).set(r.id, statusOf(r)));
+      },
     });
     t.promise.catch(() => {});
   }
@@ -48,7 +53,7 @@ export function App() {
 
   function download() {
     if (!batch) return;
-    const results: SolveResult[] = batch.apartments.map((a) => auto.get(a.id) ?? { id: a.id, base: { ok: false, kind: "base", reason: "Ошибка данных квартиры: " + (invalid.get(a.id) ?? "не рассчитана") }, remodel: { ok: false, kind: "remodel", reason: "Ошибка данных квартиры: " + (invalid.get(a.id) ?? "не рассчитана") }, ms: 0 });
+    const results: SolveResult[] = batch.apartments.map((a) => auto.get(a.id)?.result ?? { id: a.id, base: { ok: false, kind: "base", reason: "Ошибка данных квартиры: " + (invalid.get(a.id) ?? "не рассчитана") }, remodel: { ok: false, kind: "remodel", reason: "Ошибка данных квартиры: " + (invalid.get(a.id) ?? "не рассчитана") }, ms: 0 });
     const out = exportResults(batch, results);
     if (!out.ok) { alert("Выгрузка не прошла самопроверку:\n" + out.errors.map((e) => e.path + ": " + e.message).join("\n")); return; }
     const url = URL.createObjectURL(new Blob([out.json], { type: "application/json;charset=utf-8" }));
@@ -57,9 +62,7 @@ export function App() {
 
   const apt = batch?.apartments.find((a) => a.id === sel) ?? null;
   const allDone = !!batch && batch.apartments.every((a) => invalid.has(a.id) || auto.has(a.id));
-  const original = apt && auto.get(apt.id);
-  const initial = useMemo(() => apt && original ? scenario(apt, original) : null, [apt, original]);
-  const s = apt ? scen.get(apt.id) ?? initial : null;
+  const s = apt ? scen.get(apt.id) ?? auto.get(apt.id) : null;
   const setS = (fn: (x: Scenario) => Scenario) => {
     if (!apt || !s) return;
     setScen(m => {
@@ -73,7 +76,7 @@ export function App() {
   // горячие клавиши: R — поворот, Delete — убрать с плана
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
-      if (!selItem || !s || (e.target as HTMLElement)?.tagName === "INPUT" || (e.target as HTMLElement)?.tagName === "TEXTAREA") return;
+      if (!selItem || !s || (e.target as HTMLElement)?.matches("input,textarea,select")) return;
       if (e.ctrlKey || e.metaKey || e.altKey || s.solving) return;
       if (["r", "R", "к", "К"].includes(e.key)) setS(x => editPlacement(x, selItem, p => ({ ...p, angle: e.shiftKey ? prevAngle(p.angle) : nextAngle(p.angle) })));
       if (e.key === "Delete" || e.key === "Backspace") {
@@ -108,7 +111,7 @@ export function App() {
       const change = s.drafts.remodelChange;
       const { remodel } = await client.solveApartment(s.apartment, { fixedChange: change }).promise;
       if (!remodel.ok) finish({ ...s, reason: remodel.reason });
-      else finish(record(s, "remodel", { remodel: remodel.items }));
+      else finish(record(s, "remodel", { remodel: remodel.items, decor: suggestDecor(s.apartment, change, remodel.items) }));
     } catch { finish({ ...s, reason: "Не удалось расставить мебель. Попробуйте ещё раз." }); }
   }
 
@@ -125,7 +128,7 @@ export function App() {
       {batch && <div className="layout">
         <aside>
           <h3>Квартиры · {[...statuses.values()].filter((x) => x !== "queued" && x !== "solving").length}/{batch.apartments.length}</h3>
-          {batch.apartments.map((a) => { const st = statuses.get(a.id) ?? "queued"; const r = auto.get(a.id);
+          {batch.apartments.map((a) => { const st = statuses.get(a.id) ?? "queued"; const r = auto.get(a.id)?.result;
             const w = (v?: VariantResult) => (v && v.ok ? v.check.wishes.filter((x) => x.satisfied).length + "/" + a.wishes.length : "—");
             return <div key={a.id} className={"apt " + (sel === a.id ? "sel" : "")} onClick={() => { setSel(a.id); setSelItem(null); }}>
               <div><b>{a.id}</b> {a.name}</div>
@@ -164,7 +167,7 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
     const items = draftItems(s, k) ?? (change && (editing || manual) ? [] : null);
     const check = items && checkDraft(a, change, items);
     return { k, v, items, change, check, wallMode: k === "remodel" && editing };
-  }), [s, editing]);
+  }), [a, r, s.drafts.base, s.drafts.remodel, s.drafts.remodelChange, editing]);
   const [text, setText] = useState(""); const [busy, setBusy] = useState(false);
   const [compiled, setCompiled] = useState<(CompiledIntent & { source: string; off: Set<string> }) | null>(null);
   const ctrl = useRef<AbortController | null>(null);
@@ -250,10 +253,12 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
 
     <div className="plans">
       {views.map(({ k, v, items, change, check, wallMode }) => {
-        const selection = selItem?.variant === k && items?.some(p => p.id === selItem.id) ? selItem : null;
+        const decor = s.drafts.decor[k];
+        const selectedDecor = showDecor[k] && selItem?.variant === k ? decor.find(d => d.id === selItem.id) : undefined;
+        const selection = selItem?.variant === k && (selectedDecor || items?.some(p => p.id === selItem.id)) ? selItem : null;
         const plan: PlanProps = {
           apartment: a, change, items: items ?? [], check, rules: check?.rules, scale, bbox,
-          roomRoles: k === "base" ? s.plan?.roles : undefined, showDecor: showDecor[k],
+          roomRoles: k === "base" ? s.plan?.roles : undefined, decor, showDecor: showDecor[k],
           selected: selection?.id ?? null,
           onSelect: id => setSelItem(id ? { variant: k, id } : null),
           onMove: s.solving ? undefined : (id, x, y, gesture) =>
@@ -264,7 +269,10 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
         <div className="cardhead">
           <h3>{k === "base" ? "Без ремонта" : "С перепланировкой"}</h3>
           <label className="decor-switch"><input type="checkbox" checked={showDecor[k]} disabled={!items}
-            onChange={e => setShowDecor({ ...showDecor, [k]: e.target.checked })} /> Декор</label>
+            onChange={e => {
+              setShowDecor({ ...showDecor, [k]: e.target.checked });
+              if (selectedDecor) setSelItem(null);
+            }} /> Декор</label>
           <button className="btn tiny undo" disabled={s.solving || !s.history[k].length} onClick={() => {
             setS(st => undo(st, k)); setSelItem(null);
             if (k === "remodel") setEditorVersion(n => n + 1);
@@ -280,7 +288,18 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
             busy={s.solving || planning} onSolve={fitWalls} reason={s.reason} />
             : <Plan {...plan} />}
           {!wallMode && k === "remodel" && s.reason && <div className="violations" role="alert">{s.reason}</div>}
-          {!wallMode && selection && <div className="row small">Выбран: {a.furniture.find(f => f.id === selection.id)?.name ?? selection.id} ·
+          {!wallMode && showDecor[k] && <DecorCatalog disabled={s.solving}
+            add={kind => {
+              const item = decorGeometry(a, change, items).create(kind, decor);
+              setS(st => record(st, k, { decor: [...st.drafts.decor[k], item] }));
+              setSelItem({ variant: k, id: item.id });
+            }}
+            refresh={() => {
+              const suggested = suggestDecor(a, change, items);
+              setS(st => record(st, k, { decor: suggested }));
+              if (selectedDecor) setSelItem(null);
+            }} />}
+          {!wallMode && selection && <div className="row small">Выбран: {selectedDecor?.name ?? a.furniture.find(f => f.id === selection.id)?.name ?? selection.id} ·
             <button className="btn tiny" disabled={s.solving} onClick={() => setS(st => editPlacement(st, selection, p => ({ ...p, angle: nextAngle(p.angle) })))}>Повернуть на 90° (R, Shift+R — обратно)</button>
             <button className="btn tiny" disabled={s.solving} onClick={() => {
               setS(st => editPlacement(st, selection, () => null)); setSelItem(null);
@@ -341,7 +360,20 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
       <CustomFurniture full={a.furniture.length >= 14} add={item => edit([{ op: "add_item", item: { ...item, id: nextId() } }])} />
     </fieldset>
     <div className="legend"><span className="lg lb" />несущая стена <span className="lg wall" />перегородка <span className="lg add" />новая перегородка <span className="lg rem" />убрать <span className="lg win" />окно <span className="lg ent" />вход <span className="lg req" />обязательная мебель <span className="lg opt" />необязательная
-      <span className="decor-key"><span className="lg decor" />декор (рекомендация)</span>
+      <span className="decor-key"><span className="lg decor" />декор</span>
     </div>
   </div>;
+}
+
+function DecorCatalog({ disabled, add, refresh }: {
+  disabled: boolean; add: (kind: DecorItem["kind"]) => void; refresh: () => void;
+}) {
+  const [kind, setKind] = useState<DecorItem["kind"]>("plant");
+  return <fieldset className="row small decor-catalog" disabled={disabled}>
+    <label>Декор <select value={kind} onChange={e => setKind(e.target.value as DecorItem["kind"])}>
+      {DECOR_CATALOG.map(d => <option key={d.kind} value={d.kind}>{d.name} {d.w}×{d.h} см</option>)}
+    </select></label>
+    <button className="btn tiny" onClick={() => add(kind)}>Добавить</button>
+    <button className="btn tiny" onClick={refresh}>Подобрать декор заново</button>
+  </fieldset>;
 }

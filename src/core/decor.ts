@@ -2,7 +2,7 @@ import type { WallChange } from "./api";
 import type { Angle, Apartment, Placement } from "./types";
 import { SQ } from "./model";
 import { checkPlan, computeAccess, itemAccessible, itemRects, nearWindowDetail, rectStatic, wallsOf } from "./validate";
-import { FRONT, SPEC, gap, inEntryZone, kindOf, roomLayout, sideOnWall, sideOnWindow, zoneOk, type CR, type Dir } from "./rules";
+import { FRONT, SPEC, furnitureOnly, gap, inEntryZone, kindOf, roomLayout, sideOnWall, sideOnWindow, zoneOk, type CR, type Dir } from "./rules";
 
 export interface DecorItem {
   id: string;
@@ -29,6 +29,7 @@ function relative(r: CR, dir: Dir, u: number, v: number, w: number, h: number): 
 
 /** Самостоятельный слой интерфейса. Ни квартира, ни Placement[] не изменяются. */
 export function suggestDecor(apartment: Apartment, change: WallChange | null, items: Placement[]): DecorItem[] {
+  items = furnitureOnly(items);
   const walls = wallsOf(apartment, change?.remove, change?.add);
   const check = checkPlan(apartment, walls, items, { requireAll: false });
   if (!check.ok) return [];
@@ -36,8 +37,9 @@ export function suggestDecor(apartment: Apartment, change: WallChange | null, it
   const occ = new Uint8Array(m.W * m.H), result: DecorItem[] = [];
   const solid: CR[] = [...rects];
   const limits = m.roomCells.map(cells => ({
-    remaining: cells < 800 ? 1 : cells <= 1400 ? 2 : 4,
-    extraNightstand: cells < 800,
+    remaining: cells < 800 ? 2 : cells < 1400 ? 3 : 5,
+    rug: undefined as CR | undefined,
+    tv: false, coffee: false,
   }));
   const used = new Set(apartment.furniture.map(f => f.id));
   const at = (r: CR) => m.roomId[r.x0 * m.H + r.y0];
@@ -47,20 +49,33 @@ export function suggestDecor(apartment: Apartment, change: WallChange | null, it
   rects.forEach((r, i) => mark(r, i + 1));
   const daylight = rects.map((r, i) => ({ r, i })).filter(({ r }) =>
     check.wishes.some(w => w.type === "near_window" && w.satisfied && w.items[0] === r.id));
+  const overlaps = (a: CR, b: CR) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
+  // Декор не должен сужать проход до меньше 80 см: проверяем маршруты с запасом в 2 клетки вокруг предмета.
+  function narrowsRoutes(r: CR) {
+    const tmp = occ.slice();
+    for (let x = Math.max(0, r.x0 - 2); x < Math.min(m.W, r.x1 + 2); x++)
+      for (let y = Math.max(0, r.y0 - 2); y < Math.min(m.H, r.y1 + 2); y++) if (!tmp[x * m.H + y]) tmp[x * m.H + y] = 255;
+    const access = computeAccess(m, tmp, []);
+    return !access.roomOk.every(Boolean) || !access.doorOk.every(Boolean);
+  }
   let next = 1;
   function offer(kind: DecorItem["kind"], r: CR, room: number, angle: Angle = 0): boolean {
-    const limit = limits[room], extra = kind === "nightstand" && m.roomCells[room] < 800;
-    if (extra ? !limit.extraNightstand : !limit.remaining) return false;
+    const limit = limits[room];
+    if (!limit.remaining || (kind === "tv_stand" && limit.tv) || (kind === "coffee_table" && limit.coffee)) return false;
+    if (limit.rug && (kind === "rug" || overlaps(limit.rug, r))) return false;
     if (rectStatic(m, r) || at(r) !== room) return false;
     if (inEntryZone(rooms[room], r)) return false;
-    for (let x = r.x0; x < r.x1; x++) for (let y = r.y0; y < r.y1; y++) if (occ[x * m.H + y]) return false;
+    if (kind !== "rug" && narrowsRoutes(r)) return false;
     const walkable = kind === "rug";
-    if (walkable) {
-      if (m.roomCells[room] < 1200 || solid.some(t => at(t) === room && gap(r, t) < SQ)) return false;
-      mark(r, 254); // Ковры добавляются последними, только для исключения наложений.
-    } else {
+    for (let x = r.x0; x < r.x1; x++) for (let y = r.y0; y < r.y1; y++) {
+      const cell = occ[x * m.H + y];
+      if (cell && !(walkable && cell === 254)) return false;
+    }
+    // Ковёр лежит под столиком и не меняет доступность пола.
+    if (walkable) limit.rug = r;
+    else {
       // Новый предмет может перекрыть единственный подход к уже принятому декору.
-      mark(r, 255);
+      mark(r, kind === "coffee_table" ? 254 : 255);
       const access = computeAccess(m, occ, []);
       if (!access.roomOk.every(Boolean) || !access.doorOk.every(Boolean) ||
           !itemAccessible(m, access.reachable, r) || solid.some(t => !itemAccessible(m, access.reachable, t)) ||
@@ -70,8 +85,9 @@ export function suggestDecor(apartment: Apartment, change: WallChange | null, it
       }
       solid.push(r);
     }
-    if (extra) limit.extraNightstand = false;
-    else limit.remaining--;
+    limit.remaining--;
+    if (kind === "tv_stand") limit.tv = true;
+    if (kind === "coffee_table") limit.coffee = true;
     let id: string;
     do { id = "decor-" + next++; } while (used.has(id));
     result.push({ id, kind, name: names[kind], angle, walkable,
@@ -86,20 +102,33 @@ export function suggestDecor(apartment: Apartment, change: WallChange | null, it
     const centered = (v: number, w: number, h: number) => box(Math.floor((width - w) / 2), v, w, h);
     return { r, room, angle, dir, width, depth, box, centered, kind: kindOf(r.f.name) };
   });
-  for (const { room, angle, width, box, kind } of anchors) if (SPEC[kind].bed) {
-    for (const u of [-SQ, width]) offer("nightstand", box(u, 0, SQ, 4), room, angle);
-  }
-  for (const { room, angle, dir, depth, centered, kind } of anchors) if (kind === "sofa") {
-    // От дивана до экрана должна оставаться прямая видимость в той же комнате.
-    for (let v = depth; v < Math.max(m.W, m.H); v++) {
+  // Сначала собираем зону отдыха. Небольшой сдвиг экрана допустим,
+  // если центр дивана всё ещё проецируется на тумбу.
+  for (const { room, angle, dir, width, depth, box, centered, kind } of anchors) if (kind === "sofa") {
+    const limit = limits[room];
+    for (let v = depth; v < Math.max(m.W, m.H) && !limit.tv; v++) {
       const ray = centered(v, 2, 1);
       if (rectStatic(m, ray) || at(ray) !== room || occ[ray.x0 * m.H + ray.y0] || occ[(ray.x1 - 1) * m.H + ray.y1 - 1]) break;
-      if (v < depth + 12) continue;
-      const tv = centered(v, 12, 4);
-      if (!rectStatic(m, tv) && sideOnWall(m, tv, dir) === 1 && !sideOnWindow(m, tv, dir) &&
-        offer("tv_stand", tv, room, ((angle + 180) % 360) as Angle)) break;
+      if (v < depth + 10) continue;
+      for (const w of [12, 10, 8]) {
+        if (limit.tv) break;
+        for (const offset of [0, -1, 1, -2, 2, -3, 3]) {
+          const tv = box(Math.floor((width - w) / 2) + offset, v, w, 4);
+          if (!rectStatic(m, tv) && sideOnWall(m, tv, dir) === 1 && !sideOnWindow(m, tv, dir) &&
+            offer("tv_stand", tv, room, ((angle + 180) % 360) as Angle)) break;
+        }
+      }
     }
-    for (const distance of [4, 5, 6]) if (offer("coffee_table", centered(depth + distance, 8, 5), room, angle)) break;
+    for (const [w, h] of [[8, 5], [6, 4]]) {
+      if (limit.coffee) break;
+      for (const distance of [4, 5, 6]) if (offer("coffee_table", centered(depth + distance, w, h), room, angle)) break;
+    }
+    for (const [w, h] of [[Math.min(width, 22), 14], [16, 12], [12, 10], [10, 9]]) {
+      if (offer("rug", centered(depth, w, h), room, angle)) break;
+    }
+  }
+  for (const { room, angle, width, box, kind } of anchors) if (SPEC[kind].bed) {
+    for (const u of [-SQ, width]) offer("nightstand", box(u, 0, SQ, 4), room, angle);
   }
   // Диваны и кресла с промежутками до 150 см образуют общую зону отдыха.
   const seating = anchors.filter(a => a.kind === "armchair" || a.kind === "sofa");
@@ -146,16 +175,11 @@ export function suggestDecor(apartment: Apartment, change: WallChange | null, it
     if (!visible(r, room) || rects.some((t, i) => tall[i] && at(t) === room && gap(r, t) < SQ)) continue;
     plants[room].push({ r, distance: Math.min(...rooms[room].windows.map(w => gap(r, w))) });
   }
-  plants.forEach((candidates, room) => {
-    candidates.sort((a, b) => a.distance - b.distance).some(({ r }) => offer("plant", r, room));
-  });
-
-  // Ковры кладём последними на видимую часть пола у изножья или перед диваном.
-  // Отмечаем их только для исключения наложения ковров друг на друга.
-  for (const { room, angle, depth, width, centered, kind } of anchors) if (SPEC[kind].bed || kind === "sofa") {
-    for (const [w, h, offset] of [[width + 4, 10, SQ], [width, 8, SQ], [12, 6, SQ], [12, 6, 10], [10, 4, SQ]]) {
-      if (offer("rug", centered(depth + offset, w, h), room, angle)) break;
-    }
-  }
+  // На всю квартиру не больше двух растений: по одному в самых больших комнатах с окном.
+  let plantsLeft = 2;
+  rooms.map((_, room) => room).filter(room => rooms[room].windows.length)
+    .sort((a, b) => m.roomCells[b] - m.roomCells[a]).forEach(room => {
+      if (plantsLeft && plants[room].sort((a, b) => a.distance - b.distance).some(({ r }) => offer("plant", r, room))) plantsLeft--;
+    });
   return result;
 }

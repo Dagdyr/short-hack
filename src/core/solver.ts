@@ -1,7 +1,7 @@
 import type { Apartment, Placement, WallSpec, Id, AddedWall, Seg, VariantResult, SolveResult, Furniture, Angle } from "./types";
 import type { WallChange } from "./api";
 import { verifyVariant } from "./verify";
-import { compatible, planRooms } from "./planner";
+import { compatible, planRooms, validAssignment } from "./planner";
 import { buildModel, rectOf, type Model } from "./model";
 import { gap, FRONT, sofaCenter, zoneOk, SPEC, type RuleReport, staticInfo, groupsOkNow, kindOf, usesFourAngles, allowsChairs, strip, type StaticInfo, type FurnitureKind } from "./rules";
 import { checkPlan, checkWallGeometry, checkWallRooms, computeAccess, itemAccessible, nearWindowDetail, rectStatic, wallsOf, type ItemRect } from "./validate";
@@ -71,10 +71,10 @@ function touchesChairZone(st: State, m: Model, c: Cand) {
   for (let x = c.x; x < c.x + c.w; x++) for (let y = c.y; y < c.y + c.h; y++) if (st.chairZone[x * m.H + y]) return true;
   return false;
 }
-function markZones(st: State, m: Model, c: Cand) {
+function markZones(st: State, m: Model, c: Cand, protectSeat: boolean) {
   if (!c.info) return; const r = { x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h };
   for (const g of c.info.groups) for (const d of g.sides) { const z = strip(r, d, g.depth);
-    for (let x = Math.max(0, z.x0); x < Math.min(m.W, z.x1); x++) for (let y = Math.max(0, z.y0); y < Math.min(m.H, z.y1); y++) { const k = x * m.H + y; st.zone[k] = 1; if (allowsChairs(g.code)) st.chairZone[k] = 1; } }
+    for (let x = Math.max(0, z.x0); x < Math.min(m.W, z.x1); x++) for (let y = Math.max(0, z.y0); y < Math.min(m.H, z.y1); y++) { const k = x * m.H + y; st.zone[k] = 1; if (protectSeat) st.reserved[k] = 1; if (allowsChairs(g.code)) st.chairZone[k] = 1; } }
 }
 
 function accessOk(m: Model, st: State): boolean {
@@ -101,13 +101,14 @@ function reserveStrip(m: Model, st: State, r: ItemRect) {
 
 // За одно невыполненное пожелание нельзя расплатиться даже всеми рекомендациями.
 // Качество внутри последнего уровня ограничено интервалом (-100, 0].
-function quality(rules: RuleReport, geometry = 0) {
+function quality(rules: RuleReport, geometry = 0, free = 0) {
   let loss = 0;
   for (const r of rules.results) if (!r.ok) {
     switch (r.code) {
       case "entry_zone": loss += 36; break;
       case "door_zone": loss += 24; break;
       case "room_role": loss += 14; break;
+      case "desk_window": loss += 22; break;
       case "bed_distance": case "head_window": case "bedroom_light": case "not_entry_room": loss += 3; break;
       case "bed_wall": case "bedroom_private": case "back_wall": case "bed_sides": loss += 1.5; break;
       default: loss++;
@@ -115,7 +116,44 @@ function quality(rules: RuleReport, geometry = 0) {
   }
   const storageBonus = rules.results.some(r => r.code === "entry_storage" && r.ok) ? 4 : 0;
   const penalty = Math.max(0, loss + geometry - storageBonus);
-  return -100 * penalty / (100 + penalty);
+  // free ∈ [0,1] — доля комнат, занятая самым большим свободным прямоугольником. Бонус до 8 не перекрывает пожелание (100).
+  return -92 * penalty / (100 + penalty) + 8 * free;
+}
+
+/** Самый большой свободный прямоугольник пола в каждой комнате (в клетках) относительно площади комнат. */
+export function freeSpace(m: Model, items: Placement[]): number {
+  const occ = new Uint8Array(m.W * m.H);
+  for (const p of items) {
+    const f = m.apt.furniture.find(x => x.id === p.id);
+    if (!f) continue;
+    const [x0, y0, x1, y1] = rectOf(f, p);
+    for (let x = (x0 - m.minX) / 10; x < (x1 - m.minX) / 10; x++) for (let y = (y0 - m.minY) / 10; y < (y1 - m.minY) / 10; y++)
+      if (x >= 0 && y >= 0 && x < m.W && y < m.H) occ[x * m.H + y] = 1;
+  }
+  let best = 0, total = 0;
+  for (let room = 0; room < m.roomCount; room++) {
+    let top = 0;
+    const heights = new Int32Array(m.H);
+    for (let x = 0; x < m.W; x++) {
+      for (let y = 0; y < m.H; y++) {
+        const k = x * m.H + y;
+        heights[y] = m.roomId[k] === room && !occ[k] ? heights[y] + 1 : 0;
+      }
+      // Наибольший прямоугольник в гистограмме (по y — основание, heights — длина по x).
+      const stack: number[] = [];
+      for (let y = 0; y <= m.H; y++) {
+        const h = y < m.H ? heights[y] : 0;
+        while (stack.length && heights[stack[stack.length - 1]] >= h) {
+          const hh = heights[stack.pop()!];
+          const width = stack.length ? y - stack[stack.length - 1] - 1 : y;
+          top = Math.max(top, hh * width);
+        }
+        stack.push(y);
+      }
+    }
+    best += top; total += m.roomCells[room];
+  }
+  return total ? best / total : 0;
 }
 
 // Одинаковая оценка для новой расстановки и переноса прежней мебели.
@@ -125,19 +163,24 @@ function assignmentLoss(m: Model, items: Placement[], plan: ReturnType<typeof pl
   let loss = 0;
   for (const p of items) {
     const actual = m.roomId[(p.x - m.minX) / 10 * m.H + (p.y - m.minY) / 10];
+    const f = m.apt.furniture.find(f => f.id === p.id)!;
+    const kind = kindOf(f.name);
     const preferred = hints?.roomOfItem?.[p.id];
-    if (preferred !== undefined && plan.rooms[preferred]) {
+    if (preferred !== undefined && validAssignment(m, plan.rooms, f, preferred)) {
       if (actual !== preferred) loss += 30;
       continue;
     }
     const target = plan.rooms[plan.roomOfItem[p.id]]?.role;
     if (target === plan.rooms[actual]?.role) continue;
-    const kind = kindOf(m.apt.furniture.find(f => f.id === p.id)!.name);
+
+    if (kind === "piano" && target === "кабинет") loss += 35;
     if (kind === "desk" && target === "кабинет") loss += 6;
     if (SPEC[kind].bed && (target === "детская" || target === "спальня")) loss += 4;
   }
   return loss;
 }
+
+const isSeat = (kind: FurnitureKind) => kind === "sofa" || kind === "armchair";
 
 export interface PlacementResult { items: Placement[]; missingRequired: Furniture[]; optionalPlaced: number; wishesOk: number; rulesOk: number; score: number; rules?: RuleReport }
 
@@ -169,17 +212,20 @@ export function solvePlacement(apt: Apartment, walls: WallSpec[], opts: SolveOpt
   const hints = new Map<Id, number>();
   for (const f of apt.furniture) {
     const preferred = opts.hints?.roomOfItem?.[f.id];
-    if (preferred !== undefined && cands.get(f.id)!.some(c => m.roomId[c.x * m.H + c.y] === preferred))
+    if (preferred !== undefined && validAssignment(m, rooms, f, preferred))
       hints.set(f.id, preferred);
   }
   const explicit = { roomOfItem: Object.fromEntries(hints) };
   const optTotal = apt.furniture.filter((f) => !f.required).length;
   let best: (PlacementResult & { staticFail?: string }) | null = null; let lastImprove = 0;
 
-  for (let it = 0; it < restarts; it++) {
-    if (it > 0 && Date.now() > deadline) break;
-    if (it - lastImprove >= 8) break;
-    const rulesOn = it % 4 !== 1;          // каждый 4-й проход — без правил обустройства (страховка по числу предметов и пожеланий)
+  const hasSeat = apt.furniture.some(f => isSeat(kinds.get(f.id)!));
+  for (let it = 0; ; it++) {
+    // Только если строгий поиск не собрал обязательный комплект, повторяем
+    // попытку без резерва перед сиденьями. Необязательные предметы его не снимают.
+    const fallback = it >= restarts || it - lastImprove >= 8 || (it > 0 && Date.now() > deadline);
+    if (fallback && (!hasSeat || !best?.missingRequired.length)) break;
+    const rulesOn = fallback || it % 4 !== 1;          // каждый 4-й проход — без правил обустройства (страховка по числу предметов и пожеланий)
     const noise = it <= 1 ? 0 : 0.35;
     const key = (f: Furniture) => (f.required ? 1e6 : 0) + (nearWish.has(f.id) ? 5e5 : 0) + (rulesOn && kinds.get(f.id) === "chair" ? -4e5 : 0) + f.size[0] * f.size[1] * (1 + noise * (rand() - 0.5));
     const order = apt.furniture.map(f => ({ f, priority: key(f) })).sort((a, b) => b.priority - a.priority).map(e => e.f);
@@ -188,17 +234,17 @@ export function solvePlacement(apt: Apartment, walls: WallSpec[], opts: SolveOpt
     const kindOfIdx = (i: number) => kinds.get(st.rects[i].id)!;
     for (const f of order) {
       const idx = st.rects.length, kind = kinds.get(f.id)!, isChair = kind === "chair";
-      // Чередуем рабочее место вдоль стены и стол торцом к окну.
-      // Окончательно выбираем по всем предметам и пожеланиям вместе.
-      const deskAgainstWall = kind === "desk" && it % 3 !== 2;
-      const rolePenalty = rooms.map(({ role }) => rulesOn && !hints.has(f.id) && !compatible(kind, role, rooms) ? 48 : 0);
+      const seat = isSeat(kind);
+      const protect = !fallback || !f.required;
+      const rolePenalty = rooms.map(({ role }) => rulesOn && !compatible(kind, role, rooms) ? 48 : 0);
       const roomBonus = m.roomCells.map((_, room) => {
         let bonus = 0;
         if (rulesOn) {
           const preferred = hints.get(f.id);
-          if (preferred !== undefined) bonus += preferred === room ? 90 : 0;
+          if (preferred !== undefined) bonus += preferred === room ? 115 : 0;
           else {
-            if (it % 3 !== 2 && roomOfItem[f.id] === room) bonus += it % 4 === 0 ? 105 : 32;
+            if (it % 3 !== 2 && roomOfItem[f.id] === room && compatible(kind, rooms[room].role, rooms))
+              bonus += it % 4 === 0 ? 105 : 32;
           }
         }
         for (const w of pairWishes) {
@@ -218,6 +264,9 @@ export function solvePlacement(apt: Apartment, walls: WallSpec[], opts: SolveOpt
       for (const c of cands.get(f.id)!) {
         const intr = covered(c);
         if (intr >= 65536) continue;
+        // Если сиденье ставим последним, проверяем ту же полосу против уже стоящей мебели.
+        if (seat && protect && (!c.info?.groupsStatic[0] || !zoneOk(m,
+          { x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h }, FRONT[c.angle], SPEC[kind].front!, st.occ))) continue;
         let s = c.contact * (rulesOn ? 4 : 10);
         const room = m.roomId[c.x * m.H + c.y];
         if (nearWish.has(f.id)) {
@@ -230,7 +279,6 @@ export function solvePlacement(apt: Apartment, walls: WallSpec[], opts: SolveOpt
           gap(t, { x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h }) <= 25)) s += 6;
         if (rulesOn) {
           if (c.info) s += c.info.score * 4 + (c.info.hard ? 8 : 0);
-          if (deskAgainstWall && !c.info?.back) s -= 16;
           s -= intr * 0.4;
           if (isChair && touchesChairZone(st, m, c)) s += 20;
           if (kind === "sofa" && c.info?.hard && zoneOk(m, sofaCenter({ x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h }, FRONT[c.angle]), FRONT[c.angle], 12, st.occ)) s += 5;
@@ -247,7 +295,7 @@ export function solvePlacement(apt: Apartment, walls: WallSpec[], opts: SolveOpt
         // сначала положения, где выполнены правила обустройства (зоны свободны, спинка к стене, нужная комната), затем остальные
         const head = scored.slice(0, Math.min(scored.length, limit * 6));
         for (const c of head) { const r = { x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h };
-          c.good = !!c.info && c.info.hard && (!deskAgainstWall || c.info.back) && covered(c) === 0 && groupsOkNow(m, r, c.info.groups, st.occ, kindOfIdx); }
+          c.good = !!c.info && c.info.hard && covered(c) === 0 && groupsOkNow(m, r, c.info.groups, st.occ, kindOfIdx); }
         tryList = [...head.filter((c) => c.good).slice(0, limit), ...scored.filter((c) => !c.good).slice(0, limit)];
       } else tryList = scored.slice(0, limit);
       let ok = false;
@@ -255,7 +303,7 @@ export function solvePlacement(apt: Apartment, walls: WallSpec[], opts: SolveOpt
         const r: ItemRect = { id: f.id, f, x0: c.x, y0: c.y, x1: c.x + c.w, y1: c.y + c.h };
         for (let x = r.x0; x < r.x1; x++) for (let y = r.y0; y < r.y1; y++) st.occ[x * m.H + y] = idx + 1;
         st.rects.push(r);
-        if (accessOk(m, st)) { ok = true; placed.push(toPlacement(m, f.id, c)); if (rulesOn) markZones(st, m, c); if (nearWish.has(f.id) && nearWindowDetail(m, st.occ, r, idx).ok) reserveStrip(m, st, r); break; }
+        if (accessOk(m, st)) { ok = true; placed.push(toPlacement(m, f.id, c)); if (rulesOn || seat) markZones(st, m, c, seat && protect); if (nearWish.has(f.id) && nearWindowDetail(m, st.occ, r, idx).ok) reserveStrip(m, st, r); break; }
         st.rects.pop();
         for (let x = r.x0; x < r.x1; x++) for (let y = r.y0; y < r.y1; y++) st.occ[x * m.H + y] = 0;
       }
@@ -269,8 +317,9 @@ export function solvePlacement(apt: Apartment, walls: WallSpec[], opts: SolveOpt
     const rulesOk = chk.rules.ok;
     // порядок важности: корректность > обязательные > необязательные > пожелания > правила обустройства
     const hintLoss = assignmentLoss(m, placed, plan, explicit);
-    const score = (valid ? 0 : -1e9) - reqMissing.length * 1e6 + optionalPlaced * 1000 + wishesOk * 100 + quality(chk.rules, hintLoss);
+    const score = (valid ? 0 : -1e9) - reqMissing.length * 1e6 + optionalPlaced * 1000 + wishesOk * 100 + quality(chk.rules, hintLoss, freeSpace(m, placed));
     if (!best || score > best.score) { best = { items: placed, missingRequired: reqMissing, optionalPlaced, wishesOk, rulesOk, score, rules: chk.rules }; lastImprove = it; }
+    if (fallback) break;
     if (!fail && valid && wishesOk === apt.wishes.length && optionalPlaced === optTotal && rulesOk === chk.rules.total && !hintLoss) break;
   }
   return best!;
@@ -508,7 +557,9 @@ export function solveRemodel(apt: Apartment, base: VariantResult, opts: SolveOpt
   ranked.sort(byPriority);
   function record(cfg: Config, items: Placement[], wishesOk: number, optional: number, rules: RuleReport, cost: number) {
     const hintLoss = assignmentLoss(cfg.m, items, planRooms(cfg.m), opts.hints);
-    const score = optional * 1000 + wishesOk * 100 + quality(rules, cost + hintLoss);
+    const blocked = rules.results.some(r => !r.ok && r.code === "front_space" &&
+      isSeat(kindOf(apt.furniture.find(f => f.id === r.item)!.name)));
+    const score = (blocked ? -20000 : 0) + optional * 1000 + wishesOk * 100 + quality(rules, cost + hintLoss, freeSpace(cfg.m, items));
     evals.push({ cfg, items, wishesOk, score });
   }
   // Сначала отсекаем новые стены, пересекающие прежнюю мебель, без повторной сборки модели.

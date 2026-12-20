@@ -3,7 +3,7 @@
 // обязательной мебелью, необязательными предметами или пожеланиями. Источники — docs/FURNITURE_RULES.md.
 import type { Apartment, Furniture, Placement, Id, Angle, Seg } from "./types";
 import type { Model } from "./model";
-import { rectOf } from "./model";
+import { rectOf, SQ } from "./model";
 
 import { kindOf, planRooms, compatible, ROOM_MATRIX, type FurnitureKind, type RoomAssignment, type Role } from "./planner";
 export { kindOf, type FurnitureKind } from "./planner";
@@ -21,8 +21,8 @@ interface Spec { back?: boolean; front?: number; sides?: number; sidesNeed?: "al
 export const SPEC: Record<FurnitureKind, Spec> = {
   double_bed: { back: true, sides: 6, sidesNeed: "all", bed: true },   // изголовье к стене, подход 60 см с двух сторон
   bed: { back: true, sides: 6, sidesNeed: "any", bed: true },          // изголовье к стене, подход 60 см хотя бы с одной стороны
-  sofa: { back: true, front: 6 },                                      // спинкой к стене, перед диваном 60 см
-  armchair: { front: 5 },                                              // перед креслом 50 см для ног
+  sofa: { back: true, front: 9 },                                      // перед диваном 90 см
+  armchair: { front: 6 },                                              // перед креслом 60 см для ног
   chair: {},                                                           // стул — у стола
   wardrobe: { back: true, front: 7, tall: true },                      // спинкой к стене, перед ним 70 см (дверцы + человек), не закрывает окно
   shelf: { back: true, front: 5, tall: true },
@@ -95,8 +95,19 @@ export function zoneGroups(kind: FurnitureKind, r: CR, angle: Angle): ZoneGroup[
   if (sp.longSides) g.push({ code: "chairs_space", sides: r.x1 - r.x0 >= r.y1 - r.y0 ? ["S", "N"] : ["W", "E"], depth: sp.longSides, need: "all" });
   return g;
 }
-const groupOk = (m: Model, r: CR, g: ZoneGroup, occ?: Uint8Array | null, allow?: (i: number) => boolean) => {
-  const res = g.sides.map((d) => zoneOk(m, r, d, g.depth, occ, allow));
+// Для подхода к односпальной кровати достаточно площадки 60×60 на любом участке бока.
+function sideFree(m: Model, r: CR, g: ZoneGroup, d: Dir, occ?: Uint8Array | null, allow?: (i: number) => boolean) {
+  if (g.code !== "bed_sides" || g.need !== "any") return zoneOk(m, r, d, g.depth, occ, allow);
+  const alongX = d === "N" || d === "S";
+  const end = alongX ? r.x1 : r.y1;
+  for (let a = alongX ? r.x0 : r.y0; a + SQ <= end; a++) {
+    const edge = alongX ? { ...r, x0: a, x1: a + SQ } : { ...r, y0: a, y1: a + SQ };
+    if (zoneOk(m, edge, d, g.depth, occ)) return true;
+  }
+  return false;
+}
+export const groupOk = (m: Model, r: CR, g: ZoneGroup, occ?: Uint8Array | null, allow?: (i: number) => boolean) => {
+  const res = g.sides.map((d) => sideFree(m, r, g, d, occ, allow));
   return g.need === "all" ? res.every(Boolean) : res.some(Boolean);
 };
 /** В зонах для стульев (у стола) стулья стоять могут. */
@@ -215,7 +226,7 @@ const designText = {
   bed_distance: ["кровать в глубине комнаты", "кровать слишком близко к проёму"],
   bedroom_light: ["в комнате есть окно", "в комнате для сна нет окна"],
   bedroom_private: ["спальня непроходная", "через спальную зону проходят в другие комнаты"],
-  desk_window: ["рабочее место у окна", "рабочее место далеко от окна"],
+  desk_window: ["стол стоит длинной стороной вплотную к окну", "поставьте стол длинной стороной вплотную к окну"],
   desk_light: ["дневной свет падает сбоку или спереди", "нет бокового или фронтального света от окна"],
   desk_door: ["дверь сбоку или впереди сидящего", "дверь за спиной сидящего"],
   living_room: ["общая зона у входа", "общая зона удалена от входа"],
@@ -229,7 +240,7 @@ type ReportDesign = (code: DesignCode, ok: boolean, detail?: string) => void;
 const directions: Dir[] = ["N", "S", "W", "E"];
 
 /** Общая реализация для поиска и отчёта. При поиске не создаём тексты правил. */
-function designScore(m: Model, r: CR, kind: FurnitureKind, fd: Dir, back: boolean, report?: ReportDesign) {
+function designScore(m: Model, r: CR, kind: FurnitureKind, fd: Dir, back: boolean, report?: ReportDesign, nearWished = true) {
   const id = m.roomId[r.x0 * m.H + r.y0], room = roomLayout(m)[id];
   if (!room) return { score: 0, clearOfDoors: false, entryStorage: false };
   const { doors, windows } = room, head = OPP[fd], sp = SPEC[kind];
@@ -259,6 +270,7 @@ function designScore(m: Model, r: CR, kind: FurnitureKind, fd: Dir, back: boolea
   if (doors.length && (windows.length || doors.length > 1)) {
     test("main_path", !crossings, sp.bed ? 2 : 1);
     score -= Math.min(1, crossings / 60);
+    if (kind === "piano" && crossings) { clearOfDoors = false; score -= 24; }
   }
   if (sp.bed) {
     test("bedroom_light", !!windows.length, 3);
@@ -276,16 +288,17 @@ function designScore(m: Model, r: CR, kind: FurnitureKind, fd: Dir, back: boolea
     for (const w of windows) light = Math.min(light, gap(r, w));
     score += 0.8 / (1 + light / 10);
   }
-  if (kind === "desk") {
-    let near = false, side = false, facing = false;
+  if (kind === "desk" && windows.length) {
+    let side = false, facing = false;
     for (const w of windows) if (gap(r, w) <= 5) {
-      near = true;
       if (w.side === head) facing = true;
       else if (w.side !== fd) side = true;
     }
-    test("desk_window", near, 2);
+    const aligned = deskAtWindow(m, r, fd);
+    // Без пожелания near_window стол у окна — слабое правило: свободное место важнее.
+    if (nearWished) test("desk_window", aligned, 10);
     test("desk_light", side || facing);
-    if (side) score += 1.5;
+
     // Сидящий находится со стороны FRONT и смотрит в противоположную сторону.
     if (doors.length) test("desk_door", doors.every(d => {
       const dx = d.x - cx, dy = d.y - cy;
@@ -295,7 +308,13 @@ function designScore(m: Model, r: CR, kind: FurnitureKind, fd: Dir, back: boolea
       return behind - seat <= Math.abs(vertical ? dx : dy);
     }));
   }
-  if ((kind === "sofa" || kind === "dining_table") && m.roomCount > 1) test("living_room", m.entryRooms.has(id), 2);
+  if ((kind === "sofa" || kind === "dining_table") && m.roomCount > 1) {
+    const near = m.entryRooms.has(id) || room.doors.some(d => {
+      const x = Math.floor(d.x) - Number(d.side === "W"), y = Math.floor(d.y) - Number(d.side === "S");
+      return m.entryRooms.has(m.roomId[x * m.H + y]);
+    });
+    test("living_room", near, 2);
+  }
   if (kind === "wardrobe" && doors.length) {
     let dist = Infinity;
     for (const d of doors) dist = Math.min(dist, gap(r, d));
@@ -312,6 +331,13 @@ function designScore(m: Model, r: CR, kind: FurnitureKind, fd: Dir, back: boolea
   return { score, clearOfDoors, entryStorage };
 }
 
+// Проверяем реальную длину ребра после поворота, включая столы с глубиной больше ширины.
+export function deskAtWindow(m: Model, r: CR, fd: Dir) {
+  const w = r.x1 - r.x0, h = r.y1 - r.y0;
+  return directions.some(d => d !== fd && (d === "N" || d === "S" ? w >= h : h >= w)
+    && sideOnWindow(m, r, d) >= SQ && sideOnWall(m, r, d) === 1);
+}
+
 /** Неизменная часть правил для положения предмета (стены, окна, комнаты) — считается один раз на кандидата. */
 export function staticInfo(m: Model, f: Furniture, r: CR, angle: Angle, kind = kindOf(f.name)): StaticInfo {
   const sp = SPEC[kind]; const fd = FRONT[angle];
@@ -322,11 +348,10 @@ export function staticInfo(m: Model, f: Furniture, r: CR, angle: Angle, kind = k
   const windowBlock = !!sp.tall && (["N", "S", "E", "W"] as Dir[]).some((d) => sideOnWindow(m, r, d) > 0);
   const room = m.roomId[r.x0 * m.H + r.y0];
   const entryRoom = !!sp.bed && bedRoomRuleApplies(m) && m.entryRooms.has(room);
-  // Стол торцом у окна тоже попадает в первую группу кандидатов.
-  const sideLit = kind === "desk" && SIDES[fd].some(d => sideOnWindow(m, r, d) > 0);
-  const design = designScore(m, r, kind, fd, back);
-  const hard = design.clearOfDoors && (back || sideLit) && !headWindow && !windowBlock && !entryRoom && groupsStatic.every(Boolean);
-  const score = design.score + (back ? 2 : sideLit ? 1 : 0) - (headWindow ? 3 : 0)
+  const aligned = kind === "desk" && deskAtWindow(m, r, fd);
+  const design = designScore(m, r, kind, fd, back, undefined, m.apt.wishes.some(w => w.type === "near_window" && w.items[0] === f.id));
+  const hard = design.clearOfDoors && (back || aligned) && !headWindow && !windowBlock && !entryRoom && groupsStatic.every(Boolean);
+  const score = design.score + (back ? 2 : 0) - (headWindow ? 3 : 0)
     - (windowBlock ? 2 : 0) - (entryRoom ? 3 : 0) + groupsStatic.filter(Boolean).length;
   return { kind, groups, groupsStatic, back, headWindow, windowBlock, entryRoom, entryStorage: design.entryStorage, hard, score };
 }
@@ -357,10 +382,12 @@ const inRoom: Record<Role, string> = {
   гардеробная: "в гардеробной",
 };
 
+export const furnitureOnly = (items: Placement[]) => items.filter(p => !p.id.startsWith("decor"));
+
 export function evaluateRules(m: Model, apt: Apartment, items: Placement[]): RuleReport {
   // Назначения зависят от исходного состава, а не от того, куда передвинули предмет.
   const { rooms } = planRooms(m);
-  const placed = items.map((p) => { const f = apt.furniture.find((x) => x.id === p.id); if (!f) return null;
+  const placed = furnitureOnly(items).map((p) => { const f = apt.furniture.find((x) => x.id === p.id); if (!f) return null;
     const [x0, y0, x1, y1] = rectOf(f, p); const r = { x0: (x0 - m.minX) / 10, y0: (y0 - m.minY) / 10, x1: (x1 - m.minX) / 10, y1: (y1 - m.minY) / 10 };
     if (![r.x0, r.y0, r.x1, r.y1].every(Number.isInteger) || r.x0 < 0 || r.y0 < 0 || r.x1 > m.W || r.y1 > m.H || ![0, 90, 180, 270].includes(p.angle)) return null;
     return { p, f, r, kind: kindOf(f.name) }; }).filter((x): x is NonNullable<typeof x> => !!x);
@@ -389,7 +416,7 @@ export function evaluateRules(m: Model, apt: Apartment, items: Placement[]): Rul
         return;
       }
       add(f.id, code, ok, N + " — " + designText[code][ok ? 0 : 1] + (detail ? " (" + detail + ")" : ""));
-    });
+    }, apt.wishes.some(w => w.type === "near_window" && w.items[0] === f.id));
     if (kind === "sofa") {
       const center = sofaCenter(r, fd);
       const view = zoneOk(m, center, fd, 12, occ);
@@ -400,11 +427,10 @@ export function evaluateRules(m: Model, apt: Apartment, items: Placement[]): Rul
         add(f.id, "sofa_dining", near, N + (near ? " рядом с обеденной зоной" : " далеко от обеденной зоны"));
       }
     }
-    if (sp.back) { const ok = sideOnWall(m, r, OPP[fd]) >= 0.8; add(f.id, "back_wall", ok, sp.bed ? (ok ? N + ": изголовье у стены" : N + ": изголовье не у стены") : (ok ? N + " стоит спинкой к стене" : N + " не прислонён спинкой к стене")); }
+    if (sp.back) { const ok = sideOnWall(m, r, OPP[fd]) >= 0.8 || (kind === "desk" && deskAtWindow(m, r, fd)); add(f.id, "back_wall", ok, sp.bed ? (ok ? N + ": изголовье у стены" : N + ": изголовье не у стены") : (ok ? N + " стоит спинкой к стене" : N + " не прислонён спинкой к стене")); }
     for (const g of zoneGroups(kind, r, p.angle)) {
       const allow = allowsChairs(g.code) ? (i: number) => placed[i].kind === "chair" : undefined;
-      const res = g.sides.map((d) => zoneOk(m, r, d, g.depth, occ, allow));
-      const ok = g.need === "all" ? res.every(Boolean) : res.some(Boolean);
+      const ok = groupOk(m, r, g, occ, allow);
       const cmD = g.depth * 10; const zones = g.sides.map((d) => strip(r, d, g.depth));
       const text = g.code === "bed_sides" ? (g.need === "all" ? (ok ? N + ": подход по " + cmD + " см с обеих сторон" : N + ": нет подхода " + cmD + " см с обеих сторон") : (ok ? N + ": подход " + cmD + " см сбоку" : N + ": нет подхода " + cmD + " см ни с одной стороны"))
         : g.code === "chairs_space" ? (ok ? N + ": " + cmD + " см для стульев с двух сторон" : N + ": нет " + cmD + " см для стульев с двух сторон")

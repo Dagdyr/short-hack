@@ -81,3 +81,5 @@ fieldset{margin:0;border:0}
   .apt{flex:1 1 180px}
   fieldset.card{overflow:auto}
 }
+.decor-catalog{padding:0;gap:6px}
+.decor-catalog select{font:inherit;color:#172033;border:1px solid #CBD5E1;border-radius:6px;background:white;padding:3px}
