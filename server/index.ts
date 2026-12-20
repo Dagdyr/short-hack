@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { INTENT_JSON_SCHEMA, INTERPRET_SYSTEM_PROMPT } from "../src/core/intent";
 import { makePlanContext, PLAN_JSON_SCHEMA, PLAN_SYSTEM_PROMPT } from "../src/core/planner";
 import { validateBatch } from "../src/core/verify";
-import { PHOTO_SYSTEM_PROMPT, parsePhotoAnswer } from "../src/core/photo";
+import { PHOTO_GEOMETRY_PROMPT, parsePhotoGeometry, photoFurniturePrompt, parsePhotoFurniture, fitPhotoFurniture } from "../src/core/photo";
 
 const PORT = Number(process.env.PORT ?? 8787);
 const MODE = process.env.INTERPRETER ?? "codex";
@@ -53,16 +53,29 @@ createServer(async (req, res) => {
     if (MODE !== "codex") return send(503, { error: "ИИ отключён" });
     const id = typeof body.id === "string" && /^[A-Za-z0-9_-]{1,20}$/.test(body.id) ? body.id : "PHOTO";
     const image = Buffer.from(m[2], "base64"), t0 = Date.now();
-    let prompt = PHOTO_SYSTEM_PROMPT, last: string[] = [];
+    let prompt = PHOTO_GEOMETRY_PROMPT, last: string[] = [];
     try {
-      for (let attempt = 0; attempt < 2; attempt++) {
+      // Шаг 1: только геометрия (контур, вход, окна, стены). Две попытки с подсказкой об ошибках.
+      let apt: import("../src/core/types").Apartment | undefined;
+      for (let attempt = 0; attempt < 2 && !apt; attempt++) {
         const text = String(await runCodex(prompt, null, image, 150000, "medium"));
-        const r = parsePhotoAnswer(text, id);
-        if (r.apartment) return send(200, { apartment: r.apartment, ms: Date.now() - t0, source: "codex" });
-        last = r.errors;
-        prompt = PHOTO_SYSTEM_PROMPT + "\n\nПредыдущий ответ не прошёл проверку формата:\n- " + r.errors.slice(0, 10).join("\n- ") + "\nПредыдущий ответ:\n" + text.slice(0, 6000) + "\nИсправь и верни квартиру заново.";
+        const r = parsePhotoGeometry(text, id);
+        if (r.apartment) apt = r.apartment;
+        else {
+          last = r.errors;
+          prompt = PHOTO_GEOMETRY_PROMPT + "\n\nПредыдущий ответ не прошёл проверку формата:\n- " + r.errors.slice(0, 10).join("\n- ") + "\nПредыдущий ответ:\n" + text.slice(0, 6000) + "\nИсправь и верни квартиру заново.";
+        }
       }
-      return send(422, { error: "ИИ не смог составить корректный план: " + last.slice(0, 5).join("; ") });
+      if (!apt) return send(422, { error: "ИИ не смог распознать стены и размеры квартиры: " + last.slice(0, 5).join("; ") });
+      // Шаг 2: список мебели под известную геометрию. Ошибки в предметах не ломают план — такие предметы пропускаем.
+      let skipped: string[] = [], withFurniture = apt;
+      try {
+        const parsed = parsePhotoFurniture(String(await runCodex(photoFurniturePrompt(apt), null, image, 120000, "low")), apt);
+        if (parsed) { withFurniture = parsed.apartment; skipped = parsed.skipped; }
+      } catch (e) { console.error("photo furniture", (e as Error).message); }
+      // Шаг 3: пробная расстановка — что не поместилось, убираем.
+      const fit = fitPhotoFurniture(withFurniture);
+      return send(200, { apartment: fit.apartment, dropped: [...skipped, ...fit.dropped], ms: Date.now() - t0, source: "codex" });
     } catch (e) { console.error(req.url, (e as Error).message); return send(502, { error: (e as Error).message }); }
   }
   const planning = req.url === "/api/plan";
