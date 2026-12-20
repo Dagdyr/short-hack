@@ -9,7 +9,7 @@ import { checkPlan, computeAccess, itemAccessible, itemRects, rectStatic, wallsO
 import { buildModel, rectOf, solveBase, solveRemodel, suggestDecor } from "../src/core/index";
 import { exportResults } from "../src/core/export";
 
-const batch: Batch = JSON.parse(readFileSync(new URL("../../Metrazh_Start_Data/batch.json", import.meta.url), "utf8"));
+const batch: Batch = JSON.parse(readFileSync(new URL("../public/batch.json", import.meta.url), "utf8"));
 const A = (id: string) => batch.apartments.find((a) => a.id === id)!;
 const base01 = [{ id: "B", x: 0, y: 0, angle: 0 }, { id: "D", x: 410, y: 390, angle: 0 }, { id: "W", x: 540, y: 20, angle: 90 }, { id: "A", x: 20, y: 330, angle: 0 }];
 const mod = (id: string, patch: object) => base01.map((p) => (p.id === id ? { ...p, ...patch } : p));
