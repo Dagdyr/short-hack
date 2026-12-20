@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { Apartment, Batch, SolveResult, VariantResult, Id, Wish, PlanResponse, PlanAddition, RenovationPolicy } from "@metrazh/core";
-import { loadBatch, applyEdits, exportResults, nextAngle, prevAngle, newItemId, newWishId, suggestDecor, type DecorItem } from "@metrazh/core";
+import { loadBatch, applyEdits, exportResultsWithDecor, type DecorPreview, nextAngle, prevAngle, newItemId, newWishId, suggestDecor, type DecorItem } from "@metrazh/core";
 import { createMetrazhClient } from "@metrazh/client";
 import { compileIntent, applyChips, CATALOG, type CompiledIntent, type CatalogKey } from "../src/core/intent";
 import { Plan, type PlanProps } from "./Plan";
@@ -17,6 +17,37 @@ const client = createMetrazhClient();
 const statusOf = (r?: SolveResult): Status => (!r ? "solving" : r.base.ok && r.remodel.ok ? "done" : r.base.ok || r.remodel.ok ? "partial" : "failed");
 const STATUS_TEXT: Record<Status, string> = { queued: "в очереди", solving: "считается…", done: "готово", partial: "частично", failed: "нет решения", invalid: "ошибка данных" };
 const WISH_TEXT = { same_room: "в одной комнате", separate: "в разных комнатах", near_window: "у окна" };
+// Квартира с предметами, которые ИИ предложил добавить (AI1, AI2…), и подсказки комнат. Общий путь для пакета и кнопки.
+function withoutAiItems(a: Apartment): Apartment {
+  const ai = new Set(a.furniture.filter(f => /^AI\d+$/.test(f.id)).map(f => f.id));
+  if (!ai.size) return a;
+  return { ...a, furniture: a.furniture.filter(f => !ai.has(f.id)), wishes: a.wishes.filter(w => !w.items.some(i => ai.has(i))) };
+}
+async function withAiPlan(source: Apartment, reserved: Id[] = [], signal?: AbortSignal) {
+  const a = withoutAiItems(source);
+  const plan = await client.plan(a, signal);
+  // Предложенные ИИ предметы добавляем только в копию квартиры; экспорт идёт по исходному авторасчёту.
+  const taken = new Set([...a.furniture.map(f => f.id), ...reserved]);
+  const roomOfItem = { ...plan.hints.roomOfItem };
+  const added: Apartment["furniture"] = [];
+  for (const ad of plan.additions ?? []) {
+    if (a.furniture.length + added.length >= 14) break;
+    let n = added.length + 1; while (taken.has("AI" + n)) n++;
+    const id = "AI" + n; taken.add(id);
+    added.push({ id, name: ad.name, size: ad.size, required: false });
+    roomOfItem[id] = ad.room;
+  }
+  return { apartment: { ...a, furniture: [...a.furniture, ...added] }, plan: { ...plan, hints: { ...plan.hints, roomOfItem } } };
+}
+/** Расстановка квартиры через ИИ: план комнат → квартира с добавленными предметами → расчёт. */
+async function solveWithAi(a: Apartment): Promise<Scenario> {
+  const { apartment, plan } = await withAiPlan(a);
+  const result = await client.solveApartment(apartment, { hints: plan.hints }).promise;
+  return { ...scenario(apartment, result), plan };
+}
+function failedScenario(a: Apartment, reason: string): Scenario {
+  return scenario(a, { id: a.id, base: { ok: false, kind: "base", reason }, remodel: { ok: false, kind: "remodel", reason }, ms: 0 });
+}
 const HINTS = ["Хочу свой кабинет для работы", "Детская для двоих: кровати вместе, стол у окна", "Отдельная спальня", "Уберите кресло, добавьте второй шкаф, стены не сносить", "Стены не трогать"];
 
 export function App() {
@@ -28,9 +59,10 @@ export function App() {
   const [sel, setSel] = useState<Id | null>(null);
   const [scen, setScen] = useState<Map<Id, Scenario>>(new Map());
   const [selItem, setSelItem] = useState<Selection>(null);
+  const runRef = useRef(0); // номер последнего загруженного файла: устаревшие расчёты не пишут результаты
 
   async function onFile(f: File) {
-    client.dispose(); setFileError(""); setAuto(new Map()); setScen(new Map()); setSel(null); setSelItem(null);
+    client.dispose(); const run = ++runRef.current; setFileError(""); setAuto(new Map()); setScen(new Map()); setSel(null); setSelItem(null);
     const res = loadBatch(await f.text());
     if (!res.ok) { setBatch(null); setFileError(res.errors.map((e) => e.message).join("; ")); return; }
     const inv = new Map(res.invalidApartments.map((x) => [x.id, x.issues.map((i) => i.message).join("; ")]));
@@ -38,15 +70,25 @@ export function App() {
     setStatuses(new Map(res.batch.apartments.map((a) => [a.id, inv.has(a.id) ? "invalid" : "queued"] as [Id, Status])));
     const good = res.batch.apartments.filter((a) => !inv.has(a.id));
     setSel(good[0]?.id ?? res.batch.apartments[0]?.id ?? null);
-    const t = client.solveAll(good, {
-      onStart: (id) => setStatuses((m) => new Map(m).set(id, "solving")),
-      onApartment: (r) => {
-        const initial = scenario(good.find(a => a.id === r.id)!, r);
-        setAuto(m => new Map(m).set(r.id, initial));
-        setStatuses(m => new Map(m).set(r.id, statusOf(r)));
-      },
-    });
-    t.promise.catch(() => {});
+    void solveBatch(good, run);
+  }
+
+  // Все корректные квартиры считает только ИИ-путь, не больше трёх одновременно.
+  async function solveBatch(apartments: Apartment[], run: number) {
+    let next = 0;
+    const lane = async () => {
+      while (next < apartments.length && runRef.current === run) {
+        const a = apartments[next++];
+        setStatuses(m => new Map(m).set(a.id, "solving"));
+        let sc: Scenario;
+        try { sc = await solveWithAi(a); }
+        catch (e) { sc = failedScenario(a, "Не удалось рассчитать квартиру: " + (e instanceof Error ? e.message : String(e))); }
+        if (runRef.current !== run) return;
+        setAuto(m => new Map(m).set(a.id, sc));
+        setStatuses(m => new Map(m).set(a.id, statusOf(sc.result)));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(3, apartments.length) }, lane));
   }
   // Фото планировки: ИИ распознаёт план и собирает квартиру по FORMAT.md, дальше — обычный расчёт.
   const [photo, setPhoto] = useState<{ busy: boolean; error: string; dropped?: string[] }>({ busy: false, error: "" });
@@ -72,13 +114,25 @@ export function App() {
   async function loadDemo() { const r = await fetch("/batch.json"); onFile(new File([await r.text()], "batch.json")); }
   useEffect(() => { if (new URLSearchParams(location.search).has("demo")) loadDemo(); }, []);
 
-  function download() {
-    if (!batch) return;
+  function exportFiles() {
+    if (!batch) return null;
     const results: SolveResult[] = batch.apartments.map((a) => auto.get(a.id)?.result ?? { id: a.id, base: { ok: false, kind: "base", reason: "Ошибка данных квартиры: " + (invalid.get(a.id) ?? "не рассчитана") }, remodel: { ok: false, kind: "remodel", reason: "Ошибка данных квартиры: " + (invalid.get(a.id) ?? "не рассчитана") }, ms: 0 });
-    const out = exportResults(batch, results);
+    // Декор и ИИ-предметы — только для results_decor.json; декор берём из текущего сценария (с ручными правками).
+    const previews = new Map<Id, DecorPreview>();
+    for (const a of batch.apartments) {
+      const au = auto.get(a.id);
+      const cur = scen.get(a.id) ?? au;
+      if (au && cur) previews.set(a.id, { apartment: cur.apartment, decor: cur.drafts.decor, items: { base: cur.drafts.base, remodel: cur.drafts.remodel }, change: cur.drafts.remodelChange });
+    }
+    return exportResultsWithDecor(batch, results, previews);
+  }
+  function download(kind: "results" | "decor") {
+    const out = exportFiles();
+    if (!out) return;
     if (!out.ok) { alert("Выгрузка не прошла самопроверку:\n" + out.errors.map((e) => e.path + ": " + e.message).join("\n")); return; }
-    const url = URL.createObjectURL(new Blob([out.json], { type: "application/json;charset=utf-8" }));
-    const link = document.createElement("a"); link.href = url; link.download = out.filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+    const file = kind === "results" ? out.results : out.decor;
+    const url = URL.createObjectURL(new Blob([file.json], { type: "application/json;charset=utf-8" }));
+    const link = document.createElement("a"); link.href = url; link.download = file.filename; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
 
   const apt = batch?.apartments.find((a) => a.id === sel) ?? null;
@@ -143,13 +197,15 @@ export function App() {
         <label className={"btn" + (photo.busy ? " disabled" : "")} title="Фото или скан плана с размерами и мебелью — ИИ составит квартиру, затем сервис расставит мебель">{photo.busy ? "Распознаю фото…" : "Фото планировки"}<input type="file" accept="image/png,image/jpeg,image/webp" hidden disabled={photo.busy} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ""; if (f) onPhoto(f); }} /></label>
         <label className="btn">Загрузить batch.json<input type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])} /></label>
         <button className="btn ghost" onClick={loadDemo}>Открытый набор (6 квартир)</button>
-        <button className="btn primary" disabled={!allDone} onClick={download} title={allDone ? "Исходный автоматический расчёт" : "Дождитесь окончания расчёта"}>Скачать results.json</button>
+        <button className="btn primary" disabled={!allDone} onClick={() => download("results")} title={allDone ? "Исходный автоматический расчёт" : "Дождитесь окончания расчёта"}>Скачать results.json</button>
+        <button className="btn" disabled={!allDone} onClick={() => download("decor")} title={allDone ? "Тот же авторасчёт, плюс ИИ-предметы и декор" : "Дождитесь окончания расчёта"}>Скачать с декором</button>
       </header>
+      {batch && <div className="small" style={{ padding: "8px 20px 0" }}>results.json — строго по формату кейса; файл с декором — для просмотра дизайна</div>}
       {fileError && <div className="error">Ошибка файла: {fileError}</div>}
       {photo.busy && <div className="empty">ИИ распознаёт план с фото: сначала размеры, стены и окна, затем мебель; что не помещается — уберём. Обычно это 30–90 секунд…</div>}
       {photo.error && <div className="error">Не удалось распознать фото: {photo.error}</div>}
       {!!photo.dropped?.length && <div className="empty">С фото не поместились или распознаны неверно и убраны: {photo.dropped.join(", ")}</div>}
-      {!batch && !fileError && <div className="empty">Загрузите batch.json с квартирами — сервис расставит мебель без ремонта и предложит перепланировку.</div>}
+      {!batch && !fileError && <div className="empty">Загрузите batch.json с квартирами — ИИ расставит мебель и декор без ремонта и с перепланировкой.</div>}
       {batch && <div className="layout">
         <aside>
           <h3>Квартиры · {[...statuses.values()].filter((x) => x !== "queued" && x !== "solving").length}/{batch.apartments.length}</h3>
@@ -204,20 +260,9 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
     planCtrl.current = controller;
     setPlanning(true);
     try {
-      const plan = await client.plan(a, controller.signal);
+      const { apartment, plan } = await withAiPlan(a, s.removedFurniture.map(f => f.id), controller.signal);
       if (controller.signal.aborted) return;
-      // Предложенные ИИ предметы добавляем только в копию квартиры; экспорт идёт по исходному авторасчёту.
-      const taken = new Set([...a.furniture, ...s.removedFurniture].map(f => f.id));
-      const roomOfItem = { ...plan.hints.roomOfItem };
-      const added: Apartment["furniture"] = [];
-      for (const ad of plan.additions ?? []) {
-        if (a.furniture.length + added.length >= 14) break;
-        let n = added.length + 1; while (taken.has("AI" + n)) n++;
-        const id = "AI" + n; taken.add(id);
-        added.push({ id, name: ad.name, size: ad.size, required: false });
-        roomOfItem[id] = ad.room;
-      }
-      recalc({ ...a, furniture: [...a.furniture, ...added] }, { plan: { ...plan, hints: { ...plan.hints, roomOfItem } } });
+      recalc(apartment, { plan });
     } catch {
       if (!controller.signal.aborted) alert("Не удалось составить план комнат.");
     } finally { setPlanning(false); }
@@ -253,7 +298,7 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
       <div className="actions">
         {planning
           ? <button className="btn" onClick={() => planCtrl.current?.abort()}>Отменить планирование</button>
-          : <button className="btn primary" disabled={s.solving} onClick={planRooms}>Планировка с ИИ</button>}
+          : <button className="btn primary" disabled={s.solving} onClick={planRooms}>Перепланировать с ИИ</button>}
         <button className="btn" disabled={planning || s.solving} onClick={() => recalc(a)}>{s.solving && !s.fitting ? "Пересчёт…" : "Пересчитать квартиру"}</button>
         <button className="btn ghost" disabled={!isEdited || planning || s.solving} onClick={() => { setEditing(false); reset(); }}>Сбросить к авторасчёту</button>
       </div>

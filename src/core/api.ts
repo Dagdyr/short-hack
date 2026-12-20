@@ -1,7 +1,8 @@
-import type { Apartment, Batch, Id, Placement, Seg, AddedWall, SolveResult, Furniture, Wish, Angle, PlanCheck } from "./types";
+import type { Apartment, Batch, Id, Placement, Seg, AddedWall, SolveResult, Furniture, Wish, Angle, PlanCheck, VariantResult } from "./types";
 import { validateBatch, verifyResults } from "./verify";
 import { checkPlan, wallsOf } from "./validate";
 import { exportResults as toResultsFile } from "./export";
+import type { DecorItem } from "./decor";
 
 export interface InputIssue { path: string; message: string; apartmentId: Id | null }
 export type LoadBatchResult =
@@ -87,4 +88,60 @@ export function exportResults(batch: Batch, autoResults: SolveResult[]): ExportR
     const r = e[k]; if (r.failure !== undefined ? r.errors.length > 0 : !r.ok) errors.push({ path: e.id + "." + k, message: r.errors.join("; "), apartmentId: e.id });
   }
   return errors.length ? { ok: false, errors } : { ok: true, json, filename: "results.json", bytes: json.length };
+}
+
+/** Превью варианта для файла с декором: квартира автарасчёта (с ИИ-предметами) и текущий декор вариантов. */
+export interface DecorPreview {
+  apartment: Apartment; decor: Record<"base" | "remodel", DecorItem[]>;
+  /** Текущая расстановка сценария (с ручными правками); если нет — берётся автарасчёт. */
+  items?: Partial<Record<"base" | "remodel", Placement[] | null>>; change?: WallChange;
+}
+
+/**
+ * results.json строго по формату (только предметы исходной квартиры, самопроверка exportResults)
+ * и results_decor.json для просмотра: та же структура + extra_furniture (ИИ-предметы из автарасчёта) и decor (текущий декор).
+ */
+export function exportResultsWithDecor(batch: Batch, autoResults: SolveResult[], previews: Map<Id, DecorPreview>):
+  | { ok: true; results: { json: string; filename: "results.json"; bytes: number }; decor: { json: string; filename: "results_decor.json"; bytes: number } }
+  | { ok: false; errors: InputIssue[] } {
+  const originalIds = new Map(batch.apartments.map((a) => [a.id, new Set(a.furniture.map((f) => f.id))] as const));
+  const onlyOriginal = (r: SolveResult): SolveResult => {
+    const ids = originalIds.get(r.id);
+    if (!ids) return r;
+    const keep = (v: VariantResult): VariantResult => (v.ok ? { ...v, items: v.items.filter((p) => ids.has(p.id)) } : v);
+    return { ...r, base: keep(r.base), remodel: keep(r.remodel) };
+  };
+  const strict = exportResults(batch, autoResults.map(onlyOriginal));
+  if (!strict.ok) return strict;
+  const entries = (JSON.parse(strict.json) as { results: Record<string, unknown>[] }).results;
+  const withDecor = entries.map((e) => {
+    const id = e.id as Id;
+    const auto = autoResults.find((r) => r.id === id);
+    const ids = originalIds.get(id);
+    const preview = previews.get(id);
+    const variant = (k: "base" | "remodel") => {
+      const res = auto?.[k];
+      // Файл с декором описывает то, что видно на экране: текущие предметы и стены сценария.
+      const current = preview?.items?.[k];
+      const base = e[k] as Record<string, unknown>;
+      const shown = current && res?.ok ? current : res?.ok ? res.items : null;
+      const view: Record<string, unknown> = shown && ids ? { ...base, items: shown.filter((p) => ids.has(p.id)).map(({ id, x, y, angle }) => ({ id, x, y, angle })) } : base;
+      if (k === "remodel" && current && preview?.change && res?.ok) Object.assign(view, { remove: preview.change.remove, add: preview.change.add });
+      const extra = shown && ids && preview
+        ? shown.filter((p) => !ids.has(p.id)).flatMap((p) => {
+            const f = preview.apartment.furniture.find((x) => x.id === p.id);
+            return f ? [{ id: p.id, name: f.name, size: f.size, x: p.x, y: p.y, angle: p.angle }] : [];
+          })
+        : [];
+      const decor = (preview?.decor[k] ?? []).map((d) => ({ id: d.id, kind: d.kind, name: d.name, x: d.x, y: d.y, w: d.w, h: d.h, angle: d.angle }));
+      return { ...view, extra_furniture: extra, decor };
+    };
+    return { id, base: variant("base"), remodel: variant("remodel") };
+  });
+  const decorJson = JSON.stringify({ results: withDecor }, null, 2);
+  return {
+    ok: true,
+    results: { json: strict.json, filename: "results.json", bytes: strict.bytes },
+    decor: { json: decorJson, filename: "results_decor.json", bytes: decorJson.length },
+  };
 }

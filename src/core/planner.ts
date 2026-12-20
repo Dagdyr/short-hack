@@ -95,7 +95,7 @@ export function compatible(kind: FurnitureKind, role: Role, rooms: RoomAssignmen
 }
 
 export interface PlanAddition { name: string; size: [number, number]; room: number; reason: string }
-export const MAX_FURNITURE = 14, MAX_ADDITIONS = 6;
+export const MAX_FURNITURE = 14, MAX_ADDITIONS = 10;
 export interface RoomPlan { hints: PlanHints; roles: RoomRole[]; summary: string; additions?: PlanAddition[] }
 export interface PlanResponse extends RoomPlan { source: "codex" | "local"; fallbackReason?: string }
 
@@ -116,7 +116,7 @@ export const PLAN_SYSTEM_PROMPT = `Ты дизайнер интерьера се
 Назначения комнат — ${ROLES.join(", ")}. Матрица по полю kind — ${JSON.stringify(ROOM_MATRIX)}.
 roles — допустимые назначения, fallback разрешён только при отсутствии основной комнаты, studio — только в единственной общей комнате. Для остальных видов ограничений по назначению нет. Не ставь кровати и письменные столы в кухне-столовой, обеденный стол и пианино в спальне.
 В пределах 150 см от входа оставь место для хранения. Пианино предпочитает кабинет, иначе гостиную, вне проходов и вдали от дверей. Письменный стол ставь длинной стороной вплотную к стене с окном. Оставь перед диваном 90 см, перед креслом 60 см.
-Обязательно учти пожелания: same_room — вместе, separate — в разных комнатах, near_window — у окна, поэтому нужна комната с окном. Если всё совместить нельзя, опиши компромисс. Можно предложить в массиве add до ${MAX_ADDITIONS} недостающих предметов мебели (не декор): {name, size:[ширина, глубина], room, reason}, если они нужны по назначению комнаты для удобной жизни: стулья к обеденному столу (45×45, по числу мест), тумбочка, комод, стеллаж, обувница в прихожей (80×35), кресло для чтения и т. п. Размеры в сантиметрах, кратные 10, от 10 до 300; room — номер комнаты из входа; предмет должен быть допустим по матрице для роли комнаты; reason — коротко, зачем. Общее число предметов в квартире не больше ${MAX_FURNITURE}. После добавления должны остаться широкие удобные проходы (90 см, на главных путях 120 см) и место отодвинуть стулья. Лучше ничего не добавить, чем загромоздить; в маленьких комнатах ничего не добавляй. Если добавлять нечего, верни add: [].
+Обязательно учти пожелания: same_room — вместе, separate — в разных комнатах, near_window — у окна, поэтому нужна комната с окном. Если всё совместить нельзя, опиши компромисс. Можно предложить в массиве add до ${MAX_ADDITIONS} недостающих предметов мебели (не декор): {name, size:[ширина, глубина], room, reason}, если они нужны по назначению комнаты для удобной жизни: тумбочка, комод, стеллаж, обувница в прихожей (80×35), кресло для чтения и т. п. Размеры в сантиметрах, кратные 10, от 10 до 300; room — номер комнаты из входа; предмет должен быть допустим по матрице для роли комнаты; reason — коротко, зачем. Общее число предметов в квартире не больше ${MAX_FURNITURE}. После добавления должны остаться широкие удобные проходы (90 см, на главных путях 120 см) и место отодвинуть стулья. Лучше ничего не добавить, чем загромоздить; в маленьких комнатах ничего не добавляй. Если добавлять нечего, верни add: []. Стулья (обеденные и рабочие) сервис считает сам по числу мест и столам, ИИ их не добавляет и не включает в add.
 В summary_ru кратко объясни замысел по-русски, не обещай, что всё поместится. В пояснениях называй комнаты по роли, без номеров.`;
 
 // Проверка конкретной подсказки. При массовом переборе перегородок используем
@@ -182,28 +182,61 @@ export function checkPlanAnswer(apt: Apartment, answer: unknown): RoomPlan {
     const name = a.name.trim(), size = a.size as number[], room = a.room as number;
     if (!name || name.length > 40 || size.some(n => !Number.isInteger(n) || n < 10 || n > 300 || n % 10)) continue;
     if (!Number.isInteger(room) || !rooms[room] || rooms[room].areaM2 < 6) continue;
+    if (kindOf(name) === "chair") continue; // стулья считает сервис
     const item: Furniture = { id: "AI" + (additions.length + 1), name, size: [size[0], size[1]], required: false };
     if (!validAssignment(m, roles, item, room)) continue;
     additions.push({ name, size: item.size, room, reason: a.reason.trim().slice(0, 200) });
   }
+  additions.push(...chairAdditions(m, assignments, Math.min(MAX_ADDITIONS, MAX_FURNITURE - apt.furniture.length) - additions.length));
   return {
     hints: { roomOfItem: Object.fromEntries(assignments) }, roles, additions,
     summary: typeof raw.summary_ru === "string" && raw.summary_ru.trim() ? raw.summary_ru.trim() : local.summary,
   };
 }
 
-// Простое локальное дополнение: стулья к обеденному столу, если нет ни одного стула и есть место.
-function localAdditions(m: Model, roles: RoomRole[], rooms: RoomDescription[], assignments: Map<Id, number>): PlanAddition[] {
+// Стулья считает сервис, а не ИИ. Обеденные: по числу спальных мест (двуспальная 2, односпальная 1,
+// диван-кровать не считается), минимум 2, не больше допустимого по длине стола. Рабочие: по одному на
+// письменный стол, если в его комнате нет стула. Если места не хватает, сначала режем рабочие стулья,
+// затем обеденные (не меньше 2).
+// 60×60: меньше 60 см ядро не может поставить с подходом 60 см (SQ), поэтому стул 50×50 не проходит проверку.
+const CHAIR_SIZE: [number, number] = [60, 60];
+function bedPlaces(apt: Apartment): number {
+  return apt.furniture.reduce((sum, f) => {
+    const kind = kindOf(f.name);
+    if (/диван/i.test(f.name) || (kind !== "bed" && kind !== "double_bed")) return sum;
+    return sum + (kind === "double_bed" ? 2 : 1);
+  }, 0);
+}
+export function chairAdditions(m: Model, assignments: Map<Id, number>, slots: number): PlanAddition[] {
   const apt = m.apt;
-  if (apt.furniture.some(f => kindOf(f.name) === "chair")) return [];
+  if (slots <= 0) return [];
+  const fits = (room: number) => room >= 0 && room < m.roomCells.length
+    && fitsWithZones(m, { id: "chair", name: "Стул", size: CHAIR_SIZE, required: false }, room);
+  const dining: PlanAddition[] = [], work: PlanAddition[] = [];
   const table = apt.furniture.find(f => kindOf(f.name) === "dining_table" && assignments.has(f.id));
-  if (!table) return [];
-  const room = assignments.get(table.id)!;
-  if (!rooms[room] || rooms[room].areaM2 < 9) return [];
-  const seats = Math.min(Math.max(...table.size) >= 140 ? 4 : 2, MAX_FURNITURE - apt.furniture.length, MAX_ADDITIONS);
-  const chair: Furniture = { id: "AI1", name: "Стул", size: [40, 40], required: false };
-  if (seats <= 0 || !validAssignment(m, roles, chair, room)) return [];
-  return Array.from({ length: seats }, () => ({ name: "Стул", size: [40, 40] as [number, number], room, reason: "к обеденному столу" }));
+  const hasChairs = apt.furniture.some(f => kindOf(f.name) === "chair");
+  if (table && !hasChairs) {
+    const room = assignments.get(table.id)!;
+    const length = Math.max(...table.size);
+    const cap = length < 120 ? 2 : length < 160 ? 4 : 6;
+    const want = Math.min(Math.max(bedPlaces(apt), 2), cap);
+    const count = Math.min(want, slots);
+    if (count >= 2 && fits(room))
+      for (let i = 0; i < count; i++) dining.push({ name: "Стул", size: CHAIR_SIZE, room, reason: "к обеденному столу" });
+  }
+  const desksByRoom = new Map<number, number>();
+  for (const f of apt.furniture) {
+    const room = assignments.get(f.id);
+    if (kindOf(f.name) === "desk" && room !== undefined) desksByRoom.set(room, (desksByRoom.get(room) ?? 0) + 1);
+  }
+  for (const [room, desks] of [...desksByRoom].sort((a, b) => a[0] - b[0])) {
+    const existing = apt.furniture.filter(f => kindOf(f.name) === "chair" && assignments.get(f.id) === room).length;
+    for (let i = 0; i < desks - existing && dining.length + work.length < slots; i++) {
+      if (!fits(room)) break;
+      work.push({ name: "Рабочий стул", size: CHAIR_SIZE, room, reason: "к письменному столу" });
+    }
+  }
+  return [...dining, ...work];
 }
 
 // Для каждого размера отмечаем комнаты, где есть хотя бы одно допустимое
@@ -399,5 +432,5 @@ function localPlan(m: Model): RoomPlan {
     else if (target !== undefined) assignments.set(f.id, target);
   }
   return { hints: { roomOfItem: Object.fromEntries(assignments) }, roles, summary: notes.join(" "),
-    additions: localAdditions(m, roles, rooms, assignments) };
+    additions: chairAdditions(m, assignments, Math.min(MAX_ADDITIONS, MAX_FURNITURE - m.apt.furniture.length)) };
 }

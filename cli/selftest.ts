@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import assert from "node:assert/strict";
-import { assignRooms, checkPlanAnswer, compatible, describeRooms, localPlanner } from "../src/core/planner";
+import { assignRooms, checkPlanAnswer, chairAdditions, compatible, describeRooms, localPlanner } from "../src/core/planner";
 import { verifyVariant } from "../src/core/verify";
 import type { Apartment, Batch, Placement, PlanCheck } from "../src/core/types";
 import type { WallChange } from "../src/core/api";
@@ -87,11 +87,44 @@ const withAdd = checkPlanAnswer(addApt, { add: [
   { name: "Комод", size: [40, 40], room: 99, reason: "нет комнаты" },
   { name: "Кровать", size: [90, 200], room: -1, reason: "?" }, null, 5,
 ] });
-assert(withAdd.additions!.length <= 1);
-for (const ad of withAdd.additions!) assert(ad.name === "Стул" && ad.size[0] % 10 === 0);
+assert(!withAdd.additions!.some(ad => ad.reason === "ok"), "стул от ИИ должен быть заменён расчётом сервиса");
+for (const ad of withAdd.additions!) assert(ad.size[0] % 10 === 0);
 const many = checkPlanAnswer(addApt, { add: Array.from({ length: 20 }, () => ({ name: "Тумбочка", size: [40, 40], room: addRoom, reason: "x" })) });
-assert(many.additions!.length <= 6 && addApt.furniture.length + many.additions!.length <= 14);
+assert(many.additions!.length <= 10 && addApt.furniture.length + many.additions!.length <= 14);
 console.log("PASS комнаты, локальный план и проверка ответа ИИ");
+// Стулья считает сервис: 2 + 1 + 1 спальных места (двуспальная считается за 2) и стол 140 см → 4 обеденных
+// стула; письменный стол → 1 рабочий стул в его комнате. Стулья от ИИ не учитываются.
+const chairApt: Apartment = {
+  id: "chairs", name: "Стулья", outline: [[0, 0], [660, 0], [660, 450], [0, 450]],
+  entry: [20, 0, 110, 0], windows: [[400, 450, 550, 450]], walls: [], wishes: [],
+  furniture: [
+    { id: "B", name: "Двуспальная кровать", size: [160, 200], required: true },
+    { id: "S1", name: "Односпальная кровать", size: [90, 200], required: true },
+    { id: "S2", name: "Односпальная кровать", size: [90, 200], required: true },
+    { id: "T", name: "Обеденный стол", size: [140, 80], required: true },
+    { id: "D", name: "Письменный стол", size: [120, 60], required: true },
+  ],
+};
+for (const plan of [localPlanner(chairApt), checkPlanAnswer(chairApt, { add: [{ name: "Стул", size: [40, 40], room: 0, reason: "ИИ" }] })]) {
+  const dining = plan.additions!.filter(a => a.name === "Стул"), work = plan.additions!.filter(a => a.name === "Рабочий стул");
+  assert.equal(dining.length, 4, "обеденных стульев должно быть 4");
+  assert.equal(work.length, 1, "рабочий стул один");
+  assert.equal(dining[0].room, plan.hints.roomOfItem!.T);
+  assert.equal(work[0].room, plan.hints.roomOfItem!.D);
+  assert(!plan.additions!.some(a => a.reason === "ИИ"));
+}
+// Стол до 120 см даёт не больше 2 стульев; при нехватке места рабочие стулья режутся первыми.
+const shortTable = { ...chairApt, furniture: chairApt.furniture.map(f => f.id === "T" ? { ...f, size: [100, 60] as [number, number] } : f) };
+assert.equal(localPlanner(shortTable).additions!.filter(a => a.name === "Стул").length, 2);
+const model = buildModel(chairApt, chairApt.walls), tableRoom = localPlanner(chairApt).hints.roomOfItem!;
+const assigned = new Map(Object.entries(tableRoom));
+assert.equal(chairAdditions(model, assigned, 3).filter(a => a.name === "Рабочий стул").length, 0);
+assert.equal(chairAdditions(model, assigned, 3).filter(a => a.name === "Стул").length, 3);
+assert.equal(chairAdditions(model, assigned, 0).length, 0);
+// Без обеденного стола обеденных стульев нет.
+const noTable = { ...chairApt, furniture: chairApt.furniture.filter(f => f.id !== "T") };
+assert(!localPlanner(noTable).additions!.some(a => a.name === "Стул"));
+console.log("PASS стулья: обеденные по спальным местам и столу, рабочие у письменного стола");
 const studio: Apartment = {
   id: "bed-test", name: "Вход у левого края", outline: [[0, 0], [660, 0], [660, 450], [0, 450]],
   entry: [20, 0, 110, 0], windows: [[400, 450, 550, 450]], walls: [], wishes: [],
