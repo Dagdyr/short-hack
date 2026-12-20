@@ -57,7 +57,7 @@ createServer(async (req, res) => {
     const t0 = Date.now(), BUDGET = Number(process.env.LAYOUT_BUDGET_MS ?? 270000);
     let best: AiLayoutCheck | null = null, prev: { answer: unknown; errors: string[] } | undefined, attempts = 0;
     try {
-      while (attempts < 5 && Date.now() - t0 < BUDGET - 30000 && !best?.ok) {
+      while (attempts < 5 && Date.now() - t0 < BUDGET - 30000 && !(best?.ok && (!best.soft.length || attempts >= 3))) {
         attempts++;
         const left = BUDGET - (Date.now() - t0);
         let answer: unknown;
@@ -65,7 +65,7 @@ createServer(async (req, res) => {
         catch (e) { if (!best) throw e; break; }
         const c = checkAiLayout(apt, variant, answer);
         if (!best || layoutScore(c) > layoutScore(best)) best = c;
-        prev = { answer, errors: c.errors };
+        prev = { answer, errors: [...c.errors, ...c.soft] };
         console.log("/api/layout", apt.id, variant, "попытка", attempts, c.ok ? "OK" : c.errors.length + " ошибок");
       }
       if (!best) return send(502, { error: "ИИ не ответил" });
