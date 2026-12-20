@@ -2,7 +2,7 @@ import type { WallChange } from "./api";
 import type { Angle, Apartment, Placement } from "./types";
 import { SQ } from "./model";
 import { checkPlan, computeAccess, itemAccessible, itemRects, nearWindowDetail, rectStatic, wallsOf } from "./validate";
-import { FRONT, SPEC, furnitureOnly, gap, inEntryZone, kindOf, roomLayout, sideOnWall, sideOnWindow, zoneOk, type CR, type Dir } from "./rules";
+import { FRONT, SPEC, furnitureOnly, strip, zoneGroups, gap, inEntryZone, kindOf, roomLayout, sideOnWall, sideOnWindow, zoneOk, type CR, type Dir } from "./rules";
 
 export interface DecorItem {
   id: string;
@@ -47,6 +47,26 @@ export function suggestDecor(apartment: Apartment, change: WallChange | null, it
     for (let x = r.x0; x < r.x1; x++) for (let y = r.y0; y < r.y1; y++) occ[x * m.H + y] = value;
   }
   rects.forEach((r, i) => mark(r, i + 1));
+  // Функциональные зоны мебели (место перед шкафом для дверец, стул у стола, проход у кровати, стулья у обеденного стола,
+  // зона перед диваном): непроходимый декор туда не ставим. 1 — общая зона, 2 — зона перед диваном (там можно журнальный
+  // столик), 3 — бока кровати (там можно тумбочку).
+  const zone = new Uint8Array(m.W * m.H);
+  rects.forEach((r, i) => {
+    const kind = kindOf(r.f.name);
+    for (const g of zoneGroups(kind, r, items[i].angle)) for (const d of g.sides) {
+      const z = strip(r, d, g.depth), v = g.code === "bed_sides" ? 3 : kind === "sofa" ? 2 : 1;
+      for (let x = Math.max(0, z.x0); x < Math.min(m.W, z.x1); x++) for (let y = Math.max(0, z.y0); y < Math.min(m.H, z.y1); y++)
+        if (zone[x * m.H + y] !== 1) zone[x * m.H + y] = v === 1 ? 1 : (zone[x * m.H + y] || v);
+    }
+  });
+  const zoneBlocks = (kind: DecorItem["kind"], r: CR) => {
+    if (kind === "rug" || kind === "picture") return false;
+    for (let x = r.x0; x < r.x1; x++) for (let y = r.y0; y < r.y1; y++) {
+      const z = zone[x * m.H + y];
+      if (z === 1 || (z === 2 && kind !== "coffee_table") || (z === 3 && kind !== "nightstand")) return true;
+    }
+    return false;
+  };
   const daylight = rects.map((r, i) => ({ r, i })).filter(({ r }) =>
     check.wishes.some(w => w.type === "near_window" && w.satisfied && w.items[0] === r.id));
   const overlaps = (a: CR, b: CR) => a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
@@ -65,6 +85,7 @@ export function suggestDecor(apartment: Apartment, change: WallChange | null, it
     if (limit.rug && (kind === "rug" || overlaps(limit.rug, r))) return false;
     if (rectStatic(m, r) || at(r) !== room) return false;
     if (inEntryZone(rooms[room], r)) return false;
+    if (zoneBlocks(kind, r)) return false;
     if (kind !== "rug" && narrowsRoutes(r)) return false;
     const walkable = kind === "rug";
     for (let x = r.x0; x < r.x1; x++) for (let y = r.y0; y < r.y1; y++) {
@@ -128,7 +149,9 @@ export function suggestDecor(apartment: Apartment, change: WallChange | null, it
     }
   }
   for (const { room, angle, width, box, kind } of anchors) if (SPEC[kind].bed) {
-    for (const u of [-SQ, width]) offer("nightstand", box(u, 0, SQ, 4), room, angle);
+    // У двуспальной — две тумбочки, у односпальной — одна.
+    let placed = 0; const max = kind === "double_bed" ? 2 : 1;
+    for (const u of [-SQ, width]) if (placed < max && offer("nightstand", box(u, 0, SQ, 4), room, angle)) placed++;
   }
   // Диваны и кресла с промежутками до 150 см образуют общую зону отдыха.
   const seating = anchors.filter(a => a.kind === "armchair" || a.kind === "sofa");
