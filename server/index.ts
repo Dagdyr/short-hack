@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { INTENT_JSON_SCHEMA, INTERPRET_SYSTEM_PROMPT } from "../src/core/intent";
 import { makePlanContext, PLAN_JSON_SCHEMA, PLAN_SYSTEM_PROMPT } from "../src/core/planner";
 import { validateBatch } from "../src/core/verify";
+import { AI_LAYOUT_SCHEMA, aiLayoutPrompt, checkAiLayout, layoutScore, type AiLayoutCheck } from "../src/core/ailayout";
 import { PHOTO_GEOMETRY_PROMPT, parsePhotoGeometry, photoFurniturePrompt, parsePhotoFurniture, fitPhotoFurniture } from "../src/core/photo";
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -42,6 +43,35 @@ async function runCodex(prompt: string, schema: object | null, image?: Buffer, t
 createServer(async (req, res) => {
   const send = (code: number, body: unknown) => { res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" }); res.end(JSON.stringify(body)); };
   if (req.method === "GET" && req.url === "/api/health") return send(200, { ok: true, mode: MODE, model: MODEL });
+  if (req.method === "POST" && req.url === "/api/layout") {
+    // Полная расстановка силами ИИ: ИИ предлагает, ядро только проверяет и возвращает ошибки на исправление.
+    req.setEncoding("utf8");
+    let raw = ""; for await (const ch of req) { raw += ch; if (raw.length > 200_000) return send(413, { error: "too large" }); }
+    let body: { apartment?: unknown; variant?: unknown };
+    try { body = JSON.parse(raw); } catch { return send(400, { error: "bad json" }); }
+    const variant = body.variant === "remodel" ? "remodel" : "base";
+    const input = validateBatch({ version: 1, unit: "cm", grid: 10, apartments: [body.apartment] });
+    const apt = input.batch?.apartments[0];
+    if (!apt || input.badApartments.size) return send(400, { error: "Некорректные данные квартиры" });
+    if (MODE !== "codex") return send(503, { error: "ИИ отключён" });
+    const t0 = Date.now(), BUDGET = Number(process.env.LAYOUT_BUDGET_MS ?? 270000);
+    let best: AiLayoutCheck | null = null, prev: { answer: unknown; errors: string[] } | undefined, attempts = 0;
+    try {
+      while (attempts < 5 && Date.now() - t0 < BUDGET - 30000 && !best?.ok) {
+        attempts++;
+        const left = BUDGET - (Date.now() - t0);
+        let answer: unknown;
+        try { answer = await runCodex(aiLayoutPrompt(apt, variant, prev), AI_LAYOUT_SCHEMA, undefined, Math.min(150000, left), attempts === 1 ? "medium" : "low"); }
+        catch (e) { if (!best) throw e; break; }
+        const c = checkAiLayout(apt, variant, answer);
+        if (!best || layoutScore(c) > layoutScore(best)) best = c;
+        prev = { answer, errors: c.errors };
+        console.log("/api/layout", apt.id, variant, "попытка", attempts, c.ok ? "OK" : c.errors.length + " ошибок");
+      }
+      if (!best) return send(502, { error: "ИИ не ответил" });
+      return send(200, { ok: best.ok, variant: best.variant, apartment: best.apartment, extra: best.extra, decor: best.decor, summary: best.summary, attempts, errors: best.errors, source: "codex" });
+    } catch (e) { console.error(req.url, (e as Error).message); return send(502, { error: (e as Error).message }); }
+  }
   if (req.method === "POST" && req.url === "/api/photo-plan") {
     // Фото плана → квартира в формате batch.json. Картинка приходит как data URL (до 8 МБ).
     req.setEncoding("utf8");

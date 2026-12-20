@@ -1,6 +1,7 @@
 import type { Apartment, SolveResult } from "../core/types";
 import type { SolveOpts } from "../core/solver";
 import type { WorkerRequest, WorkerResponse } from "./worker";
+import type { AiLayoutRequest, AiLayoutResponse } from "../core/ailayout.types";
 import { makeInterpretContext, parseLocal, checkIntent, type InterpretResponse } from "../core/intent";
 import { checkPlanAnswer, localPlanner, type PlanResponse } from "../core/planner";
 
@@ -12,7 +13,9 @@ export interface MetrazhClient {
   solveAll(apartments: Apartment[], handlers?: SolveHandlers, options?: SolveOpts): Task<SolveResult[]>;
   /** Пересчёт одной (изменённой пользователем) квартиры — отдельный Worker, не мешает пакетному расчёту. */
   solveApartment(apartment: Apartment, options?: SolveOpts): Task<SolveResult>;
-  /** Разбор текста: сервер /api/interpret (Codex), при ошибке — локальный разбор. */
+  /** Полная расстановка квартиры силами ИИ (POST /api/layout, до 4 минут). variant: "base" — без ремонта, "remodel" — с перепланировкой. */
+  aiLayout(apartment: Apartment, variant: "base" | "remodel", signal?: AbortSignal): Promise<AiLayoutResponse>;
+  /** Разбор текста: сервер /api/interpret (ИИ), при ошибке — локальный разбор. */
   interpret(text: string, apartment: Apartment, signal?: AbortSignal): Promise<InterpretResponse>;
   /** Назначение комнат без координат. При недоступности Codex используем локальные правила. */
   plan(apartment: Apartment, signal?: AbortSignal): Promise<PlanResponse>;
@@ -20,6 +23,8 @@ export interface MetrazhClient {
   photoPlan(imageDataUrl: string, id: string, signal?: AbortSignal): Promise<{ apartment: Apartment; dropped: string[] }>;
   dispose(): void;
 }
+
+export type { AiLayoutRequest, AiLayoutResponse };
 
 async function postJson(path: string, data: unknown, signal?: AbortSignal) {
   const timeout = AbortSignal.timeout(30000);
@@ -69,6 +74,18 @@ export function createMetrazhClient(): MetrazhClient {
         if (signal?.aborted) throw e;
         return { source: "local", intent: parseLocal(text, apartment), ms: 0, fallbackReason: String((e as Error).message) };
       }
+    },
+    aiLayout: async (apartment, variant, signal) => {
+      const timeout = AbortSignal.timeout(300000);
+      const res = await fetch("/api/layout", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ apartment, variant } satisfies AiLayoutRequest),
+        signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      });
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body.error ?? "Сервер ИИ недоступен (HTTP " + res.status + ")");
+      if (!body.variant || !body.apartment) throw new Error("Сервер ИИ вернул неполный ответ");
+      return body as AiLayoutResponse;
     },
     photoPlan: async (image, id, signal) => {
       const timeout = AbortSignal.timeout(330000);

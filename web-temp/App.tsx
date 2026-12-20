@@ -8,14 +8,14 @@ import { CustomFurniture } from "./CustomFurniture";
 import { DECOR_CATALOG, decorGeometry } from "./decor";
 import { WallEditor } from "./WallEditor";
 import { checkDraft, isWallIssue } from "./walls";
-import { autoChange, draftItems, editPlacement, record, scenario, undo, type Scenario, type Selection } from "./drafts";
+import { aiScenario, autoChange, draftItems, editPlacement, record, scenario, undo, type Scenario, type Selection } from "./drafts";
 
 type Status = "queued" | "solving" | "done" | "partial" | "failed" | "invalid";
 interface RecalcOptions { renovation?: RenovationPolicy; note?: string; plan?: PlanResponse }
 
 const client = createMetrazhClient();
 const statusOf = (r?: SolveResult): Status => (!r ? "solving" : r.base.ok && r.remodel.ok ? "done" : r.base.ok || r.remodel.ok ? "partial" : "failed");
-const STATUS_TEXT: Record<Status, string> = { queued: "в очереди", solving: "считается…", done: "готово", partial: "частично", failed: "нет решения", invalid: "ошибка данных" };
+const STATUS_TEXT: Record<Status, string> = { queued: "в очереди", solving: "ИИ думает…", done: "готово", partial: "частично", failed: "нет решения", invalid: "ошибка данных" };
 const WISH_TEXT = { same_room: "в одной комнате", separate: "в разных комнатах", near_window: "у окна" };
 // Квартира с предметами, которые ИИ предложил добавить (AI1, AI2…), и подсказки комнат. Общий путь для пакета и кнопки.
 function withoutAiItems(a: Apartment): Apartment {
@@ -39,8 +39,23 @@ async function withAiPlan(source: Apartment, reserved: Id[] = [], signal?: Abort
   }
   return { apartment: { ...a, furniture: [...a.furniture, ...added] }, plan: { ...plan, hints: { ...plan.hints, roomOfItem } } };
 }
-/** Расстановка квартиры через ИИ: план комнат → квартира с добавленными предметами → расчёт. */
-async function solveWithAi(a: Apartment): Promise<Scenario> {
+/** Оба варианта одной квартиры через ИИ, параллельно. */
+async function aiPair(a: Apartment, signal?: AbortSignal): Promise<Scenario> {
+  const t0 = performance.now();
+  const src = withoutAiItems(a);
+  const [base, remodel] = await Promise.all([client.aiLayout(src, "base", signal), client.aiLayout(src, "remodel", signal)]);
+  return aiScenario(base, remodel, Math.round(performance.now() - t0));
+}
+/** Расстановка через ИИ; если сервер ИИ недоступен — резервный локальный расчёт. */
+async function aiScenarioFor(a: Apartment, signal?: AbortSignal): Promise<Scenario> {
+  try { return await aiPair(a, signal); }
+  catch (e) {
+    if (signal?.aborted) throw e;
+    return { ...(await localScenario(a)), note: "ИИ недоступен — резервный расчёт" };
+  }
+}
+/** Резервный локальный расчёт: план комнат → квартира с добавленными предметами → расчёт. */
+async function localScenario(a: Apartment): Promise<Scenario> {
   const { apartment, plan } = await withAiPlan(a);
   const result = await client.solveApartment(apartment, { hints: plan.hints }).promise;
   return { ...scenario(apartment, result), plan };
@@ -81,7 +96,7 @@ export function App() {
         const a = apartments[next++];
         setStatuses(m => new Map(m).set(a.id, "solving"));
         let sc: Scenario;
-        try { sc = await solveWithAi(a); }
+        try { sc = await aiScenarioFor(a); }
         catch (e) { sc = failedScenario(a, "Не удалось рассчитать квартиру: " + (e instanceof Error ? e.message : String(e))); }
         if (runRef.current !== run) return;
         setAuto(m => new Map(m).set(a.id, sc));
@@ -176,6 +191,18 @@ export function App() {
     } catch { finish({ ...s, note: "Не удалось пересчитать квартиру." }); }
   }
 
+  // ИИ-расстановка обоих вариантов (кнопка «Перепланировать с ИИ»); при ошибке сервера — резервный расчёт.
+  async function aiRecalc(source: Apartment, signal?: AbortSignal) {
+    if (!apt || !s || s.solving) return;
+    const id = apt.id;
+    const pending = { ...s, solving: true };
+    setSelItem(null);
+    setScen(m => new Map(m).set(id, pending));
+    const finish = (next: Scenario) => setScen(m => m.get(id) === pending ? new Map(m).set(id, next) : m);
+    try { finish(await aiScenarioFor(source, signal)); }
+    catch { finish(signal?.aborted ? s : { ...s, note: "Не удалось расставить мебель с ИИ." }); }
+  }
+
   async function fitWalls() {
     if (!apt || !s || s.solving) return;
     const pending = { ...s, solving: true, fitting: true, reason: undefined };
@@ -220,8 +247,8 @@ export function App() {
           <p className="disclaimer">Учебная модель. Предложенные варианты не заменяют проект перепланировки.</p>
         </aside>
         <main>
-          {apt && !s && <div className="empty">{invalid.has(apt.id) ? "Ошибка данных: " + invalid.get(apt.id) : "Квартира считается…"}</div>}
-          {apt && s && <ApartmentView key={apt.id} s={s} setS={setS} selItem={selItem} setSelItem={setSelItem} recalc={recalc} fitWalls={fitWalls}
+          {apt && !s && <div className="empty">{invalid.has(apt.id) ? "Ошибка данных: " + invalid.get(apt.id) : "ИИ расставляет мебель…"}</div>}
+          {apt && s && <ApartmentView key={apt.id} s={s} setS={setS} selItem={selItem} setSelItem={setSelItem} recalc={recalc} aiRecalc={aiRecalc} fitWalls={fitWalls}
             reset={() => { setScen((m) => { const n = new Map(m); n.delete(apt.id); return n; }); setSelItem(null); }} isEdited={scen.has(apt.id)} />}
         </main>
       </div>}
@@ -229,9 +256,9 @@ export function App() {
   );
 }
 
-function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, isEdited }: {
+function ApartmentView({ s, setS, selItem, setSelItem, recalc, aiRecalc, fitWalls, reset, isEdited }: {
   s: Scenario; setS: (fn: (x: Scenario) => Scenario) => void; selItem: Selection;
-  setSelItem: (x: Selection) => void; recalc: (a: Apartment, options?: RecalcOptions) => void; fitWalls: () => void; reset: () => void; isEdited: boolean;
+  setSelItem: (x: Selection) => void; recalc: (a: Apartment, options?: RecalcOptions) => void; aiRecalc: (a: Apartment, signal?: AbortSignal) => Promise<void>; fitWalls: () => void; reset: () => void; isEdited: boolean;
 }) {
   const a = s.apartment; const r = s.result;
   const [editing, setEditing] = useState(false);
@@ -259,13 +286,8 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
     const controller = new AbortController();
     planCtrl.current = controller;
     setPlanning(true);
-    try {
-      const { apartment, plan } = await withAiPlan(a, s.removedFurniture.map(f => f.id), controller.signal);
-      if (controller.signal.aborted) return;
-      recalc(apartment, { plan });
-    } catch {
-      if (!controller.signal.aborted) alert("Не удалось составить план комнат.");
-    } finally { setPlanning(false); }
+    try { await aiRecalc(a, controller.signal); }
+    finally { setPlanning(false); }
   }
   async function interpret(t: string) {
     if (!t.trim()) return; setText(t); setBusy(true); setCompiled(null);
@@ -304,7 +326,12 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
       </div>
     </div>
     {s.note && <div className="note">{s.note}</div>}
-    {planning ? <div className="note" role="status">ИИ распределяет мебель по комнатам…</div> : s.plan &&
+    {planning ? <div className="note" role="status">ИИ расставляет мебель…</div> : s.ai ?
+      <section className="note" aria-live="polite">
+        <strong>Расстановка · ИИ</strong>
+        <div><b>Без ремонта:</b> {s.ai.summary.base || "—"}</div>
+        <div><b>С перепланировкой:</b> {s.ai.summary.remodel || "—"}</div>
+      </section> : s.plan &&
       <section className="note" aria-live="polite">
         <strong>План без ремонта · {s.plan.source === "codex" ? "ИИ" : "локальные правила"}</strong>
         <div>{s.plan.summary}</div>
@@ -402,7 +429,7 @@ function ApartmentView({ s, setS, selItem, setSelItem, recalc, fitWalls, reset, 
             </details>
           </section>}
           {a.furniture.filter((f) => !items.some((p) => p.id === f.id)).length > 0 && <div className="small">Не размещены: {a.furniture.filter((f) => !items.some((p) => p.id === f.id)).map((f) => f.name + (f.required ? " (обязательный!)" : "")).join(", ")}</div>}
-        </> : <div className="failure"><b>Вариант не найден</b><div>{!v.ok && v.reason}</div></div>}
+        </> : <div className="failure"><b>Вариант не найден</b><div>{s.ai && !v.ok ? "ИИ не смог найти корректную расстановку" + (s.ai.errors[k]?.length ? ": " + s.ai.errors[k].slice(0, 3).join("; ") : "") : !v.ok && v.reason}</div></div>}
       </div>; })}
     </div>
 

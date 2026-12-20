@@ -47,12 +47,18 @@ const client = createMetrazhClient();
 const task = client.solveAll(apartments, { onStart: (id) => …, onApartment: (result) => … });   // пакетный расчёт без ИИ (веб-интерфейс его не использует)
 await task.promise;  task.cancel();
 const t = client.solveApartment(editedApartment, { renovation: { keep_walls, allow_remove, allow_add } });  // пересчёт одной квартиры
-// Веб-интерфейс считает каждую корректную квартиру так: client.plan(a) → квартира + additions → client.solveApartment(…, {hints}),
-// не больше трёх квартир одновременно. Кнопка «Перепланировать с ИИ» идёт тем же путём для одной квартиры.
-// client.plan(apartment) → PlanResponse { source, hints, roles, summary, additions?: {name,size,room,reason}[] }
-// additions — до 6 недостающих предметов, предложенных ИИ (стулья, тумбочка…). Фронт добавляет их в копию
-// квартиры как required:false с id "AI1", "AI2"…, проставляет hints.roomOfItem[id]=room и пересчитывает;
-// всего ≤ 14 предметов. results.json экспортируйте только по исходному авторасчёту.
+// Веб-интерфейс: каждую корректную квартиру расставляет ИИ целиком — два запроса параллельно (не больше трёх квартир одновременно):
+const [base, remodel] = await Promise.all([
+  client.aiLayout(apartment, "base"),      // AiLayoutResponse: { ok, variant, apartment, extra, decor, summary, attempts, errors, source }
+  client.aiLayout(apartment, "remodel"),
+]);
+// variant — VariantResult (ok:false → карточка «Вариант не найден», errors — причины).
+// apartment — исходная квартира + предметы, которые ИИ добавил (id AI1, AI2…, required:false). Объединяйте furniture по id.
+// decor — декор варианта из ответа ИИ; suggestDecor для этого пути не вызывается.
+// Сервер отвечает до 4 минут; при недоступности сервера (ошибка aiLayout) веб-интерфейс считает резервно:
+// client.plan(a) → квартира + additions → client.solveApartment(…, {hints}) и пишет «ИИ недоступен — резервный расчёт».
+// Пересчёт после ручных правок — client.solveApartment(…) (локально, без ИИ).
+// results.json экспортируется только по исходному авторасчёту (предметы AI* отфильтровываются).
 const r = await client.interpret(text, apartment, abortSignal);  // { source: "codex" | "local", intent, ms, fallbackReason? }
 ```
 `interpret` сам переключается на офлайн-разбор, если сервер `/api/interpret` недоступен. Ответ ИИ занимает около 8 секунд: показывайте индикатор и кнопку «Отменить».

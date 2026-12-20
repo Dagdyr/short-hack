@@ -1,3 +1,4 @@
+import type { AiLayoutResponse } from "../src/core/ailayout.types";
 import { suggestDecor, type Apartment, type DecorItem, type Id, type Placement, type PlanResponse, type SolveResult, type VariantResult, type WallChange } from "@metrazh/core";
 
 export type Variant = "base" | "remodel";
@@ -7,6 +8,12 @@ interface Snapshot {
   decor: DecorItem[];
   change: WallChange;
   gesture?: symbol;
+}
+/** Сводка ИИ по каждому варианту: пояснение, прошла ли проверка, ошибки последней попытки. */
+export interface AiInfo {
+  summary: Record<Variant, string>;
+  ok: Record<Variant, boolean>;
+  errors: Record<Variant, string[]>;
 }
 export interface Scenario {
   apartment: Apartment;
@@ -19,6 +26,7 @@ export interface Scenario {
   reason?: string;
   note?: string;
   plan?: PlanResponse;
+  ai?: AiInfo;
 }
 
 export function autoChange(v: VariantResult): WallChange {
@@ -34,6 +42,33 @@ export function scenario(apartment: Apartment, result: SolveResult): Scenario {
       remodel: result.remodel.ok ? suggestDecor(apartment, remodelChange, result.remodel.items) : [],
     } },
     history: { base: [], remodel: [] },
+  };
+}
+
+/** Предметы, добавленные ИИ, в base и remodel могут отличаться: объединяем по id, добавленные — необязательные. */
+function mergeAiFurniture(x: Apartment, y: Apartment): Apartment {
+  const ids = new Set(x.furniture.map(f => f.id));
+  const added = y.furniture.filter(f => !ids.has(f.id)).map(f => ({ ...f, required: false }));
+  return added.length ? { ...x, furniture: [...x.furniture, ...added] } : x;
+}
+
+/** Сценарий из ответов ИИ по обоим вариантам. Декор берётся из ответов, suggestDecor не вызывается. */
+export function aiScenario(base: AiLayoutResponse, remodel: AiLayoutResponse, ms: number): Scenario {
+  const apartment = mergeAiFurniture(base.apartment, remodel.apartment);
+  const result: SolveResult = { id: apartment.id, base: base.variant, remodel: remodel.variant, ms };
+  const remodelChange = autoChange(result.remodel);
+  return {
+    apartment, result, solving: false, removedFurniture: [],
+    drafts: { base: null, remodel: null, remodelChange, decor: {
+      base: base.variant.ok ? base.decor : [],
+      remodel: remodel.variant.ok ? remodel.decor : [],
+    } },
+    history: { base: [], remodel: [] },
+    ai: {
+      summary: { base: base.summary, remodel: remodel.summary },
+      ok: { base: base.ok, remodel: remodel.ok },
+      errors: { base: base.errors, remodel: remodel.errors },
+    },
   };
 }
 
